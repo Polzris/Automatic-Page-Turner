@@ -20,6 +20,11 @@ INPUT_SIZE = (224, 224)
 GRID_SIZE = 25
 SMOOTHING = 0.85
 
+# The gaze marker is 16 pixels in diameter, so 24 px is one and a half dots.
+ZONE_WIDTH = 24
+FILL_SECONDS = 1.75
+TURN_MESSAGE_SECONDS = 3.0
+
 # Tight eye contours from MediaPipe Face Mesh.
 RIGHT_EYE_INDICES = [33, 133, 159, 145, 160, 144, 158, 153, 173]
 LEFT_EYE_INDICES = [362, 263, 386, 374, 387, 373, 385, 380, 398]
@@ -214,6 +219,87 @@ def load_itracker_net(model_def, model_weights):
     raise RuntimeError("OpenCV DNN Caffe loader is unavailable in this build.")
 
 
+class GazeTurnDetector:
+    def __init__(self, zone_width, fill_seconds, message_seconds):
+        self.zone_width = zone_width
+        self.fill_seconds = fill_seconds
+        self.message_seconds = message_seconds
+        self.left_fill = 0.0
+        self.right_fill = 0.0
+        self.left_turn = False
+        self.right_turn = False
+        self.turn_message = ""
+        self.turn_message_until = 0.0
+
+    def update(self, screen_xy, screen_w, now, dt):
+        if now >= self.turn_message_until:
+            self.left_turn = False
+            self.right_turn = False
+
+        if screen_xy is None:
+            decay = dt / self.fill_seconds
+            self.left_fill = max(0.0, self.left_fill - decay)
+            self.right_fill = max(0.0, self.right_fill - decay)
+            return
+
+        sx, _ = screen_xy
+        in_left = sx < self.zone_width
+        in_right = sx >= screen_w - self.zone_width
+        change = dt / self.fill_seconds
+
+        if in_left:
+            self.left_fill = min(1.0, self.left_fill + change)
+            self.right_fill = max(0.0, self.right_fill - change)
+        elif in_right:
+            self.right_fill = min(1.0, self.right_fill + change)
+            self.left_fill = max(0.0, self.left_fill - change)
+        else:
+            decay = change
+            self.left_fill = max(0.0, self.left_fill - decay)
+            self.right_fill = max(0.0, self.right_fill - decay)
+
+        if self.left_fill >= 1.0:
+            self.left_turn = True
+            self.right_turn = False
+            self.turn_message = "left_turn"
+            self.turn_message_until = now + self.message_seconds
+            self.left_fill = 0.0
+
+        if self.right_fill >= 1.0:
+            self.right_turn = True
+            self.left_turn = False
+            self.turn_message = "right_turn"
+            self.turn_message_until = now + self.message_seconds
+            self.right_fill = 0.0
+
+    def draw(self, canvas, now):
+        h, w = canvas.shape[:2]
+
+        cv.rectangle(canvas, (0, 0), (self.zone_width, h), (70, 70, 70), -1)
+        cv.rectangle(canvas, (w - self.zone_width, 0), (w, h), (70, 70, 70), -1)
+
+        left_height = int(h * self.left_fill)
+        right_height = int(h * self.right_fill)
+        cv.rectangle(canvas, (0, h - left_height), (self.zone_width, h), (0, 180, 255), -1)
+        cv.rectangle(canvas, (w - self.zone_width, h - right_height), (w, h), (0, 180, 255), -1)
+
+        cv.rectangle(canvas, (0, 0), (self.zone_width - 1, h - 1), (220, 220, 220), 2)
+        cv.rectangle(canvas, (w - self.zone_width, 0), (w - 1, h - 1), (220, 220, 220), 2)
+
+        if now < self.turn_message_until:
+            remaining = self.turn_message_until - now
+            alpha = min(1.0, remaining / 0.5)
+            text = self.turn_message
+            font_scale = 1.2
+            thickness = 3
+            (text_w, text_h), _ = cv.getTextSize(text, cv.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
+            x = (w - text_w) // 2
+            y = text_h + 35
+            overlay = canvas.copy()
+            cv.putText(overlay, text, (x, y), cv.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
+            cv.addWeighted(overlay, alpha, canvas, 1.0 - alpha, 0, canvas)
+
+
 def main():
     if not MODEL_DEF.exists() or not MODEL_WEIGHTS.exists():
         print("Error: Caffe model files were not found.")
@@ -244,7 +330,12 @@ def main():
 
     screen_w, screen_h = get_screen_size()
     calibrator = AffineCalibrator(screen_w, screen_h)
+    turn_detector = GazeTurnDetector(ZONE_WIDTH, FILL_SECONDS, TURN_MESSAGE_SECONDS)
     ema_cam = None
+    last_update = time.monotonic()
+
+    cv.namedWindow("Gaze Page Turner", cv.WINDOW_NORMAL)
+    cv.setWindowProperty("Gaze Page Turner", cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN)
 
     with vision.FaceLandmarker.create_from_options(build_landmarker_options()) as landmarker:
         while cap.isOpened():
@@ -254,12 +345,14 @@ def main():
                 break
 
             frame_h, frame_w = frame.shape[:2]
+            display = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
             rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             timestamp_ms = int(time.monotonic() * 1000)
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
             cam_xy = None
+            screen_xy = None
             if result.face_landmarks:
                 face_lm = result.face_landmarks[0]
                 all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
@@ -267,9 +360,6 @@ def main():
                 face_rect = rect_from_points(all_pts, frame_w, frame_h, margin=0.10)
                 right_eye_rect = rect_from_points(all_pts[RIGHT_EYE_INDICES], frame_w, frame_h, margin=0.60)
                 left_eye_rect = rect_from_points(all_pts[LEFT_EYE_INDICES], frame_w, frame_h, margin=0.60)
-
-                x, y, w, h = face_rect
-                cv.rectangle(frame, (x, y), (x + w, y + h), (0, 200, 255), 2)
 
                 face_crop = crop_repeating_edge(frame, face_rect)
                 left_crop = crop_repeating_edge(frame, left_eye_rect)
@@ -294,44 +384,31 @@ def main():
                     ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(cam_xy, dtype=np.float32)
                 cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
 
-                cv.putText(
-                    frame,
-                    f"Cam(cm): x={cam_xy[0]:+.2f} y={cam_xy[1]:+.2f}",
-                    (20, 35),
-                    cv.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    (255, 255, 255),
-                    2,
-                )
-
                 screen_xy = calibrator.predict(cam_xy)
-                if screen_xy is not None:
-                    sx, sy = screen_xy
-                    cv.putText(
-                        frame,
-                        f"Screen(px): x={int(sx)} y={int(sy)}",
-                        (20, 70),
-                        cv.FONT_HERSHEY_SIMPLEX,
-                        0.8,
-                        (0, 255, 0),
-                        2,
-                    )
 
-                    marker_x = int((sx / screen_w) * frame_w)
-                    marker_y = int((sy / screen_h) * frame_h)
-                    cv.circle(frame, (marker_x, marker_y), 8, (0, 255, 0), -1)
+            now = time.monotonic()
+            dt = max(0.0, now - last_update)
+            last_update = now
+            turn_detector.update(screen_xy, screen_w, now, dt)
+
+            if screen_xy is not None:
+                marker_x = int(np.clip(screen_xy[0], 0, screen_w - 1))
+                marker_y = int(np.clip(screen_xy[1], 0, screen_h - 1))
+                cv.circle(display, (marker_x, marker_y), 8, (0, 255, 0), -1)
+
+            turn_detector.draw(display, now)
 
             cv.putText(
-                frame,
+                display,
                 calibrator.status_text(),
-                (20, frame_h - 20),
+                (20, screen_h - 20),
                 cv.FONT_HERSHEY_SIMPLEX,
                 0.7,
                 (255, 255, 0),
                 2,
             )
 
-            cv.imshow("Gaze iTracker (Caffe 25x)", frame)
+            cv.imshow("Gaze Page Turner", display)
 
             key = cv.waitKey(1) & 0xFF
             if key == ord("q"):
