@@ -22,7 +22,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Required project assets are already tracked: `face_landmarker.task`, `models/itracker_deploy.prototxt`, `models/snapshots/itracker25x_iter_92000.caffemodel`, and the three mean `.mat` files under `models/mean_images/`.
+Required project assets are already tracked: `models/snapshots/face_landmarker.task`, `models/itracker_deploy.prototxt`, `models/snapshots/itracker25x_iter_92000.caffemodel`, and the three mean `.mat` files under `models/mean_images/`.
 
 ## Run the demo
 
@@ -40,29 +40,48 @@ Controls: `C` starts the nine-point calibration, `Space` captures the current ta
 
 A webcam and PDF are required for the live demo. Live webcam or PDF files are not committed because they are local and may contain sensitive information.
 
-## Fast reproducible evaluation
+## Live gaze-turn evaluation
 
-Run a hardware-independent evaluation of calibration fitting and dwell-turn state logic:
+Run the live gaze pipeline with a fullscreen test view showing the middle area
+and left/right turning zones. The **Open PDF** button optionally loads a
+document into the middle area; use **Previous** and **Next** to navigate
+manually, or let detected gaze turns change pages. Without a PDF, the middle
+test panel remains visible. The evaluator requires the webcam and model assets
+listed above.
 
 ```powershell
-python evaluate.py --output-dir results
+python evaluate.py
 ```
 
-This writes `results/metrics.json` and `results/metrics.csv` in a few seconds. It verifies code behavior without requiring a camera. It is a smoke/evaluation baseline, not evidence of real-world gaze accuracy.
+Click **Calibrate** and follow the highlighted targets, pressing `Space` at
+each one. Once calibrated, label each observed outcome using these keys:
 
-To evaluate live accuracy, collect a user-specific test set of `(gaze sample, target screen coordinate)`, keep the same calibration protocol and split, and report mean Euclidean error, 95th-percentile error, false page turns, missed turns, and turn latency. Add the resulting CSV and examples to `results/`.
+- `;` — true positive (intended turn occurred)
+- `'` — false positive (unintended turn occurred)
+- `.` — true negative (a potential unwanted turn is successfully stopped)
+- `/` — false negative (intended turn did not occur)
+
+Accuracy is calculated cumulatively as `(TP + TN) / (TP + FP + TN + FN)`.
+Each annotation is written to `results/gaze_evaluation.csv` with its timestamp,
+confusion-matrix counts, and accuracy; a summary row is added on exit. Specify
+`--output-csv path\to\file.csv` to choose another file. The default file is
+overwritten at the start of each run. Press `Escape` or `Q` to exit.
+
+These are manually labeled live outcomes; the evaluator does not independently
+determine user intent. It does not measure gaze-coordinate error or turn
+latency.
 
 ## Main results
 
 | Metric | Final result | Baseline | Success threshold | Status |
 |---|---:|---:|---:|---|
 | Gaze prediction error (cm) | Not measured in this repository | 2.46 cm (published iTracker PyTorch reimplementation) | To be set by Stage 1 plan | Needs live user study |
-| Nine-point calibration residual | Synthetic smoke test | No prior baseline recorded | Low residual; no field threshold recorded | Runnable with `evaluate.py` |
-| Left/right dwell page-turn accuracy | Synthetic smoke test | Manual arrow-key page turns | Zero false triggers at 1.75 s dwell | Needs live test set |
+| Nine-point calibration residual | Not measured by `evaluate.py` | No prior baseline recorded | Low residual; no field threshold recorded | Needs held-out gaze samples |
+| Left/right dwell page-turn accuracy | Recorded from manually labeled live outcomes | No prior baseline recorded | To be set from a live test set | Collect with `evaluate.py` |
 | Processing rate | Not measured | Not recorded | Real-time target: ≥20 FPS | Needs benchmark |
 | Live reproducibility | Camera/PDF UI implemented | — | Viewer runs on a clean Windows setup | Not yet verified end-to-end |
 
-See `results/metrics.json` for generated synthetic metrics and `results/README.md` for evidence limitations.
+See `results/gaze_evaluation.csv` for labeled evaluation events and `results/README.md` for evidence limitations.
 
 ## Video
 
@@ -80,7 +99,7 @@ AI assistance was used to structure repository documentation and evaluation scaf
 ## Repository contents
 
 - `main.py` — live gaze pipeline and Tkinter PDF viewer.
-- `evaluate.py` — reproducible hardware-independent evaluation.
+- `evaluate.py` — live camera evaluator and CSV logger for manually labeled turn outcomes.
 - `mediapipe_ex.py` — MediaPipe landmark smoke example.
 - `pytorch/` — original iTracker PyTorch implementation and data preparation code.
 - `code/` — Matlab reference implementation and device geometry data.

@@ -143,6 +143,64 @@ def landmarks_to_pixels(face_landmarks, frame_w, frame_h):
     return pts
 
 
+def estimate_camera_gaze(
+    frame,
+    net,
+    landmarker,
+    mean_face,
+    mean_left,
+    mean_right,
+    ema_cam,
+    face_margin,
+    eye_margin,
+):
+    frame_h, frame_w = frame.shape[:2]
+    rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+    timestamp_ms = int(time.monotonic() * 1000)
+    result = landmarker.detect_for_video(mp_image, timestamp_ms)
+
+    cam_xy = None
+    if result.face_landmarks:
+        face_lm = result.face_landmarks[0]
+        all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
+
+        face_rect = rect_from_points(all_pts, frame_w, frame_h, margin=face_margin)
+        right_eye_rect = rect_from_points(
+            all_pts[RIGHT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
+        )
+        left_eye_rect = rect_from_points(
+            all_pts[LEFT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
+        )
+
+        face_crop = crop_repeating_edge(frame, face_rect)
+        left_crop = crop_repeating_edge(frame, left_eye_rect)
+        right_crop = crop_repeating_edge(frame, right_eye_rect)
+
+        face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
+        left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
+        right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
+        grid = make_face_grid(face_rect, frame_w, frame_h).reshape(1, 625, 1, 1)
+
+        net.setInput(left_blob, "image_left")
+        net.setInput(right_blob, "image_right")
+        net.setInput(face_blob, "image_face")
+        net.setInput(grid, "facegrid")
+
+        pred = net.forward("fc3").reshape(-1)
+        cam_xy = (float(pred[0]), float(pred[1]))
+
+        if ema_cam is None:
+            ema_cam = np.array(cam_xy, dtype=np.float32)
+        else:
+            ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(
+                cam_xy, dtype=np.float32
+            )
+        cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
+
+    return cam_xy, ema_cam
+
+
 class AffineCalibrator:
     def __init__(self, screen_w, screen_h):
         self.screen_w = int(screen_w)
@@ -361,7 +419,7 @@ def approximate_screen_position(cam_xy, screen_w, screen_h):
 
 def build_landmarker_options():
     return vision.FaceLandmarkerOptions(
-        base_options=python.BaseOptions(model_asset_path="models\snapshots\face_landmarker.task"),
+        base_options=python.BaseOptions(model_asset_path="models/snapshots/face_landmarker.task"),
         running_mode=vision.RunningMode.VIDEO,
         num_faces=1,
         min_face_detection_confidence=0.5,
@@ -804,52 +862,18 @@ def main():
             root.after(30, process_gaze)
             return
 
-        frame_h, frame_w = frame.shape[:2]
-        rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        timestamp_ms = int(time.monotonic() * 1000)
-        result = landmarker.detect_for_video(mp_image, timestamp_ms)
-
-        cam_xy = None
-        screen_xy = None
-        if result.face_landmarks:
-            face_lm = result.face_landmarks[0]
-            all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
-
-            face_rect = rect_from_points(all_pts, frame_w, frame_h, margin=face_margin)
-            right_eye_rect = rect_from_points(
-                all_pts[RIGHT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
-            )
-            left_eye_rect = rect_from_points(
-                all_pts[LEFT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
-            )
-
-            face_crop = crop_repeating_edge(frame, face_rect)
-            left_crop = crop_repeating_edge(frame, left_eye_rect)
-            right_crop = crop_repeating_edge(frame, right_eye_rect)
-
-            face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
-            left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
-            right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
-            grid = make_face_grid(face_rect, frame_w, frame_h).reshape(1, 625, 1, 1)
-
-            net.setInput(left_blob, "image_left")
-            net.setInput(right_blob, "image_right")
-            net.setInput(face_blob, "image_face")
-            net.setInput(grid, "facegrid")
-
-            pred = net.forward("fc3").reshape(-1)
-            raw_cam = (float(pred[0]), float(pred[1]))
-            cam_xy = raw_cam
-
-            if ema_cam is None:
-                ema_cam = np.array(cam_xy, dtype=np.float32)
-            else:
-                ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(
-                    cam_xy, dtype=np.float32
-                )
-            cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
-            screen_xy = calibrator.predict(cam_xy)
+        cam_xy, ema_cam = estimate_camera_gaze(
+            frame,
+            net,
+            landmarker,
+            mean_face,
+            mean_left,
+            mean_right,
+            ema_cam,
+            face_margin,
+            eye_margin,
+        )
+        screen_xy = calibrator.predict(cam_xy) if cam_xy is not None else None
 
         cam_xy_state[0] = cam_xy
 
