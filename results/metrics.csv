@@ -1,0 +1,11 @@
+metric,value,unit,status
+calibration_samples,9,px/count/bool,measured
+calibration_mean_residual_px,0.0,px/count/bool,measured
+calibration_max_residual_px,0.0,px/count/bool,measured
+calibration_fit_completed,True,px/count/bool,measured
+turn_left_zone_triggered,True,bool/fill,measured
+turn_right_zone_triggered,True,bool/fill,measured
+turn_center_fill_left,0.0,bool/fill,measured
+turn_center_fill_right,0.0,bool/fill,measured
+turn_left_zone_fill,0.0,bool/fill,measured
+turn_right_zone_fill,0.0,bool/fill,measured

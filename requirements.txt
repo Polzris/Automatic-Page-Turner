@@ -1,2 +1,6 @@
 numpy==2.5.4
 opencv-python==4.14.0.94
+PyMuPDF==1.26.7
+Pillow==13.0.0
+mediapipe==1.2.3
+scipy==1.18.1
