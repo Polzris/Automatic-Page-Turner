@@ -9,7 +9,6 @@ import scipy.io as sio
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-
 MODEL_DEF = Path("models/itracker_deploy.prototxt")
 MODEL_WEIGHTS = Path("models/snapshots/itracker25x_iter_92000.caffemodel")
 MEAN_FACE = Path("models/mean_images/mean_face_224.mat")
@@ -40,7 +39,7 @@ def get_screen_size():
 
 def load_mean_image(path):
     mat = sio.loadmat(str(path))
-    return mat["image_mean"].astype(np.float32) / 255.0
+    return mat["image_mean"].astype(np.float32)  # / 255.0
 
 
 def clamp_rect(x, y, w, h, frame_w, frame_h):
@@ -72,7 +71,9 @@ def crop_repeating_edge(image, rect):
     right = (x + w) - x1
 
     if top > 0 or left > 0 or bottom > 0 or right > 0:
-        crop = cv.copyMakeBorder(crop, top, bottom, left, right, borderType=cv.BORDER_REPLICATE)
+        crop = cv.copyMakeBorder(
+            crop, top, bottom, left, right, borderType=cv.BORDER_REPLICATE
+        )
 
     return crop
 
@@ -94,10 +95,11 @@ def rect_from_points(points_xy, frame_w, frame_h, margin=0.15):
     return clamp_rect(x, y, w, h, frame_w, frame_h)
 
 
+# TODO: Fix this function to give the proper crops
 def preprocess_crop(crop_bgr, mean_rgb):
     crop_rgb = cv.cvtColor(crop_bgr, cv.COLOR_BGR2RGB)
     crop_rgb = cv.resize(crop_rgb, INPUT_SIZE, interpolation=cv.INTER_LINEAR)
-    crop_rgb = crop_rgb.astype(np.float32) / 255.0
+    crop_rgb = crop_rgb.astype(np.float32)  # / 255.0
     crop_rgb = crop_rgb - mean_rgb
     return np.transpose(crop_rgb, (2, 0, 1))
 
@@ -129,7 +131,9 @@ def make_face_grid(face_rect, frame_w, frame_h, grid_size=GRID_SIZE):
 
 
 def landmarks_to_pixels(face_landmarks, frame_w, frame_h):
-    pts = np.array([(lm.x * frame_w, lm.y * frame_h) for lm in face_landmarks], dtype=np.float32)
+    pts = np.array(
+        [(lm.x * frame_w, lm.y * frame_h) for lm in face_landmarks], dtype=np.float32
+    )
     return pts
 
 
@@ -172,6 +176,17 @@ class AffineCalibrator:
             self._fit()
             self.active = False
 
+    def add_arbitrary_sample(self, cam_xy, screen_xy):
+        if cam_xy is None:
+            return False
+        self.samples_cam.append([cam_xy[0], cam_xy[1], 1.0])
+        self.samples_screen.append(screen_xy)
+        if len(self.samples_cam) >= 3:
+            self._fit()
+            self.active = False
+            return True
+        return False
+
     def _fit(self):
         a = np.asarray(self.samples_cam, dtype=np.float32)
         b = np.asarray(self.samples_screen, dtype=np.float32)
@@ -196,6 +211,148 @@ class AffineCalibrator:
         return "Uncalibrated"
 
 
+def draw_gaze_screen(
+    calibrator,
+    screen_w,
+    screen_h,
+    screen_xy=None,
+    raw_cam=None,
+    ema_cam=None,
+    manual_offset=(0.0, 0.0),
+    arbitrary_count=0,
+    face_margin=0.10,
+    eye_margin=0.60,
+):
+    screen = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
+    if calibrator.active:
+        for idx, (x, y) in enumerate(calibrator.targets):
+            point = (int(round(x)), int(round(y)))
+            color = (0, 255, 255) if idx == calibrator.target_idx else (120, 120, 120)
+            cv.circle(screen, point, 26, color, 3, cv.LINE_AA)
+            cv.circle(screen, point, 5, color, -1, cv.LINE_AA)
+
+        cv.putText(
+            screen,
+            "Look at the highlighted circle and press SPACE",
+            (30, 50),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (255, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+    else:
+        if calibrator.matrix is None:
+            status = "Uncalibrated - approximate gaze; press C to calibrate"
+        else:
+            status = "Calibrated gaze tracking"
+        cv.putText(
+            screen,
+            status,
+            (30, 50),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (255, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+        if screen_xy is not None:
+            point = (int(round(screen_xy[0])), int(round(screen_xy[1])))
+            cv.circle(screen, point, 60, (0, 255, 0), -1, cv.LINE_AA)
+
+        y = 85
+        if raw_cam is not None:
+            cv.putText(
+                screen,
+                f"Raw cam: x={raw_cam[0]:+.2f} y={raw_cam[1]:+.2f}",
+                (30, y),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (180, 180, 255),
+                2,
+                cv.LINE_AA,
+            )
+        y += 35
+        if ema_cam is not None:
+            cv.putText(
+                screen,
+                f"EMA cam: x={ema_cam[0]:+.2f} y={ema_cam[1]:+.2f}",
+                (30, y),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (180, 255, 180),
+                2,
+                cv.LINE_AA,
+            )
+        y += 35
+        if screen_xy is not None:
+            cv.putText(
+                screen,
+                f"Screen px: x={int(screen_xy[0])} y={int(screen_xy[1])}",
+                (30, y),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 255, 255),
+                2,
+                cv.LINE_AA,
+            )
+        y += 35
+        cv.putText(
+            screen,
+            f"Manual offset: x={int(manual_offset[0])} y={int(manual_offset[1])}",
+            (30, y),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 180, 180),
+            2,
+            cv.LINE_AA,
+        )
+        y += 35
+        cv.putText(
+            screen,
+            f"Click-calibration samples: {arbitrary_count}",
+            (30, y),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+        cv.putText(
+            screen,
+            "Arrows: nudge | Left click: calibrate | C: 9-point routine",
+            (30, y + 35),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+
+    cv.putText(
+        screen,
+        f"Face margin: {face_margin:.2f} ([ / ])   Eye margin: {eye_margin:.2f} (, / .)",
+        (30, screen_h - 30),
+        cv.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (255, 255, 255),
+        2,
+        cv.LINE_AA,
+    )
+    return screen
+
+
+def approximate_screen_position(cam_xy, screen_w, screen_h):
+    range_x_cm = 15.0
+    range_y_cm = 10.0
+    x = screen_w / 2 + cam_xy[0] * screen_w / (2 * range_x_cm)
+    y = screen_h / 2 + cam_xy[1] * screen_h / (2 * range_y_cm)
+    return (
+        float(np.clip(x, 0, screen_w - 1)),
+        float(np.clip(y, 0, screen_h - 1)),
+    )
+
+
 def build_landmarker_options():
     return vision.FaceLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path="face_landmarker.task"),
@@ -217,6 +374,45 @@ def load_itracker_net(model_def, model_weights):
             return cv.dnn.readNet(str(model_weights), str(model_def))
 
     raise RuntimeError("OpenCV DNN Caffe loader is unavailable in this build.")
+
+
+def make_crop_preview(
+    face_crop, left_crop, right_crop, screen_w, screen_h, face_margin, eye_margin
+):
+    crops = []
+    for label, crop in (
+        ("Face", face_crop),
+        ("Left eye", left_crop),
+        ("Right eye", right_crop),
+    ):
+        if crop is None:
+            panel = np.zeros((224, 224, 3), dtype=np.uint8)
+        else:
+            panel = cv.resize(crop, (224, 224), interpolation=cv.INTER_NEAREST)
+        cv.putText(
+            panel,
+            label,
+            (12, 28),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+        crops.append(panel)
+    preview = np.hstack(crops)
+    preview = cv.resize(preview, (screen_w, screen_h), interpolation=cv.INTER_NEAREST)
+    cv.putText(
+        preview,
+        f"Face margin: {face_margin:.2f} ([ / ])   Eye margin: {eye_margin:.2f} (, / .)   F: gaze view",
+        (30, screen_h - 30),
+        cv.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        (255, 255, 255),
+        2,
+        cv.LINE_AA,
+    )
+    return preview
 
 
 class GazeTurnDetector:
@@ -320,7 +516,9 @@ def main():
     except Exception as exc:
         print("Error: Failed to load the Caffe iTracker model via OpenCV DNN.")
         print(f"Details: {exc}")
-        print("Install a compatible OpenCV build if this persists (for example: opencv-python<5).")
+        print(
+            "Install a compatible OpenCV build if this persists (for example: opencv-python<5)."
+        )
         return
 
     cap = cv.VideoCapture(0)
@@ -365,6 +563,10 @@ def main():
                 left_crop = crop_repeating_edge(frame, left_eye_rect)
                 right_crop = crop_repeating_edge(frame, right_eye_rect)
 
+                latest_crops["face"] = face_crop
+                latest_crops["left"] = left_crop
+                latest_crops["right"] = right_crop
+
                 face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
                 left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
                 right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
@@ -376,12 +578,15 @@ def main():
                 net.setInput(grid, "facegrid")
 
                 pred = net.forward("fc3").reshape(-1)
-                cam_xy = (float(pred[0]), float(pred[1]))
+                raw_cam = (float(pred[0]), float(pred[1]))
+                cam_xy = raw_cam
 
                 if ema_cam is None:
                     ema_cam = np.array(cam_xy, dtype=np.float32)
                 else:
-                    ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(cam_xy, dtype=np.float32)
+                    ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(
+                        cam_xy, dtype=np.float32
+                    )
                 cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
 
                 screen_xy = calibrator.predict(cam_xy)
@@ -413,6 +618,27 @@ def main():
             key = cv.waitKey(1) & 0xFF
             if key == ord("q"):
                 break
+
+            margin_step = 0.05
+            if key == ord("["):
+                face_margin = max(0.0, round(face_margin - margin_step, 2))
+            elif key == ord("]"):
+                face_margin = min(2.0, round(face_margin + margin_step, 2))
+            elif key == ord(","):
+                eye_margin = max(0.0, round(eye_margin - margin_step, 2))
+            elif key == ord("."):
+                eye_margin = min(2.0, round(eye_margin + margin_step, 2))
+
+            nudge = 10
+            if key == 81:
+                manual_offset[0] -= nudge
+            elif key == 83:
+                manual_offset[0] += nudge
+            elif key == 82:
+                manual_offset[1] -= nudge
+            elif key == 84:
+                manual_offset[1] += nudge
+
             if key == ord("c"):
                 calibrator.start()
                 print("Calibration started. Look at each target and press SPACE.")
@@ -425,8 +651,65 @@ def main():
                 elif calibrator.matrix is not None:
                     print("Calibration complete.")
 
-    cap.release()
-    cv.destroyAllWindows()
+            if key == ord("f"):
+                crop_preview_mode = not crop_preview_mode
+                if crop_preview_mode:
+                    cv.destroyWindow(gaze_window)
+                    gaze_window_open = False
+                    cv.namedWindow("Crop Preview", cv.WINDOW_NORMAL)
+                    cv.setWindowProperty(
+                        "Crop Preview", cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN
+                    )
+                    print("Crop preview enabled.")
+                else:
+                    cv.destroyWindow("Crop Preview")
+                    print("Crop preview disabled.")
+
+            if clicked_position["value"] is not None and cam_xy is not None:
+                screen_sample = clicked_position["value"]
+                clicked_position["value"] = None
+                if calibrator.add_arbitrary_sample(cam_xy, screen_sample):
+                    print("Click calibration fitted.")
+                arbitrary_calibration_count += 1
+                print(
+                    f"Captured click-calibration sample {arbitrary_calibration_count} at {screen_sample}"
+                )
+
+            if crop_preview_mode:
+                preview_frame = make_crop_preview(
+                    latest_crops["face"],
+                    latest_crops["left"],
+                    latest_crops["right"],
+                    screen_w,
+                    screen_h,
+                    face_margin,
+                    eye_margin,
+                )
+                cv.imshow("Crop Preview", preview_frame)
+            else:
+                if not gaze_window_open:
+                    cv.namedWindow(gaze_window, cv.WINDOW_NORMAL)
+                    cv.setWindowProperty(
+                        gaze_window, cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN
+                    )
+                    cv.setMouseCallback(gaze_window, mouse_calibration)
+                    gaze_window_open = True
+
+                cv.imshow(
+                    gaze_window,
+                    draw_gaze_screen(
+                        calibrator,
+                        screen_w,
+                        screen_h,
+                        screen_xy,
+                        raw_cam,
+                        ema_cam,
+                        manual_offset,
+                        arbitrary_calibration_count,
+                        face_margin,
+                        eye_margin,
+                    ),
+                )
 
 
 if __name__ == "__main__":
