@@ -563,10 +563,6 @@ def main():
                 left_crop = crop_repeating_edge(frame, left_eye_rect)
                 right_crop = crop_repeating_edge(frame, right_eye_rect)
 
-                latest_crops["face"] = face_crop
-                latest_crops["left"] = left_crop
-                latest_crops["right"] = right_crop
-
                 face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
                 left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
                 right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
@@ -629,16 +625,6 @@ def main():
             elif key == ord("."):
                 eye_margin = min(2.0, round(eye_margin + margin_step, 2))
 
-            nudge = 10
-            if key == 81:
-                manual_offset[0] -= nudge
-            elif key == 83:
-                manual_offset[0] += nudge
-            elif key == 82:
-                manual_offset[1] -= nudge
-            elif key == 84:
-                manual_offset[1] += nudge
-
             if key == ord("c"):
                 calibrator.start()
                 print("Calibration started. Look at each target and press SPACE.")
@@ -650,66 +636,6 @@ def main():
                     print(f"Captured calibration sample {idx}/{total}.")
                 elif calibrator.matrix is not None:
                     print("Calibration complete.")
-
-            if key == ord("f"):
-                crop_preview_mode = not crop_preview_mode
-                if crop_preview_mode:
-                    cv.destroyWindow(gaze_window)
-                    gaze_window_open = False
-                    cv.namedWindow("Crop Preview", cv.WINDOW_NORMAL)
-                    cv.setWindowProperty(
-                        "Crop Preview", cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN
-                    )
-                    print("Crop preview enabled.")
-                else:
-                    cv.destroyWindow("Crop Preview")
-                    print("Crop preview disabled.")
-
-            if clicked_position["value"] is not None and cam_xy is not None:
-                screen_sample = clicked_position["value"]
-                clicked_position["value"] = None
-                if calibrator.add_arbitrary_sample(cam_xy, screen_sample):
-                    print("Click calibration fitted.")
-                arbitrary_calibration_count += 1
-                print(
-                    f"Captured click-calibration sample {arbitrary_calibration_count} at {screen_sample}"
-                )
-
-            if crop_preview_mode:
-                preview_frame = make_crop_preview(
-                    latest_crops["face"],
-                    latest_crops["left"],
-                    latest_crops["right"],
-                    screen_w,
-                    screen_h,
-                    face_margin,
-                    eye_margin,
-                )
-                cv.imshow("Crop Preview", preview_frame)
-            else:
-                if not gaze_window_open:
-                    cv.namedWindow(gaze_window, cv.WINDOW_NORMAL)
-                    cv.setWindowProperty(
-                        gaze_window, cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN
-                    )
-                    cv.setMouseCallback(gaze_window, mouse_calibration)
-                    gaze_window_open = True
-
-                cv.imshow(
-                    gaze_window,
-                    draw_gaze_screen(
-                        calibrator,
-                        screen_w,
-                        screen_h,
-                        screen_xy,
-                        raw_cam,
-                        ema_cam,
-                        manual_offset,
-                        arbitrary_calibration_count,
-                        face_margin,
-                        eye_margin,
-                    ),
-                )
 
 
 if __name__ == "__main__":
