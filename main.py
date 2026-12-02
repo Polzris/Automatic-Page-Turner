@@ -1,4 +1,5 @@
 import ctypes
+import sys
 import time
 from pathlib import Path
 
@@ -8,6 +9,11 @@ import numpy as np
 import scipy.io as sio
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+import tkinter as tk
+from tkinter import filedialog, ttk
+
+import fitz
+from PIL import Image, ImageTk
 
 MODEL_DEF = Path("models/itracker_deploy.prototxt")
 MODEL_WEIGHTS = Path("models/snapshots/itracker25x_iter_92000.caffemodel")
@@ -19,8 +25,8 @@ INPUT_SIZE = (224, 224)
 GRID_SIZE = 25
 SMOOTHING = 0.85
 
-# The gaze marker is 16 pixels in diameter, so 24 px is one and a half dots.
-ZONE_WIDTH = 24
+DOT_RADIUS = 60
+ZONE_WIDTH = int(DOT_RADIUS * 5)
 FILL_SECONDS = 1.75
 TURN_MESSAGE_SECONDS = 3.0
 
@@ -258,7 +264,7 @@ def draw_gaze_screen(
         )
         if screen_xy is not None:
             point = (int(round(screen_xy[0])), int(round(screen_xy[1])))
-            cv.circle(screen, point, 60, (0, 255, 0), -1, cv.LINE_AA)
+            cv.circle(screen, point, DOT_RADIUS, (0, 255, 0), -1, cv.LINE_AA)
 
         y = 85
         if raw_cam is not None:
@@ -422,6 +428,8 @@ class GazeTurnDetector:
         self.message_seconds = message_seconds
         self.left_fill = 0.0
         self.right_fill = 0.0
+        self.left_armed = True
+        self.right_armed = True
         self.left_turn = False
         self.right_turn = False
         self.turn_message = ""
@@ -441,13 +449,24 @@ class GazeTurnDetector:
         sx, _ = screen_xy
         in_left = sx < self.zone_width
         in_right = sx >= screen_w - self.zone_width
+        if not in_left:
+            self.left_armed = True
+        if not in_right:
+            self.right_armed = True
+
         change = dt / self.fill_seconds
 
         if in_left:
-            self.left_fill = min(1.0, self.left_fill + change)
+            if self.left_armed:
+                self.left_fill = min(1.0, self.left_fill + change)
+            else:
+                self.left_fill = 0.0
             self.right_fill = max(0.0, self.right_fill - change)
         elif in_right:
-            self.right_fill = min(1.0, self.right_fill + change)
+            if self.right_armed:
+                self.right_fill = min(1.0, self.right_fill + change)
+            else:
+                self.right_fill = 0.0
             self.left_fill = max(0.0, self.left_fill - change)
         else:
             decay = change
@@ -460,6 +479,7 @@ class GazeTurnDetector:
             self.turn_message = "left_turn"
             self.turn_message_until = now + self.message_seconds
             self.left_fill = 0.0
+            self.left_armed = False
 
         if self.right_fill >= 1.0:
             self.right_turn = True
@@ -467,6 +487,7 @@ class GazeTurnDetector:
             self.turn_message = "right_turn"
             self.turn_message_until = now + self.message_seconds
             self.right_fill = 0.0
+            self.right_armed = False
 
     def draw(self, canvas, now):
         h, w = canvas.shape[:2]
@@ -494,6 +515,189 @@ class GazeTurnDetector:
             overlay = canvas.copy()
             cv.putText(overlay, text, (x, y), cv.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
             cv.addWeighted(overlay, alpha, canvas, 1.0 - alpha, 0, canvas)
+
+
+class PdfViewer:
+    def __init__(self, root, calibrator):
+        self.root = root
+        self.calibrator = calibrator
+        self.doc = None
+        self.page_index = 0
+        self.photo = None
+        self.show_gaze = True
+
+        toolbar = ttk.Frame(root)
+        toolbar.pack(side=tk.TOP, fill=tk.X)
+
+        ttk.Button(toolbar, text="Open PDF", command=self.open_pdf).pack(side=tk.LEFT, padx=6, pady=6)
+        ttk.Button(toolbar, text="Previous", command=self.previous_page).pack(side=tk.LEFT, padx=6)
+        ttk.Button(toolbar, text="Next", command=self.next_page).pack(side=tk.LEFT, padx=6)
+        self.calibrate_button = ttk.Button(
+            toolbar, text="Calibrate", command=self.start_calibration, state=tk.DISABLED
+        )
+        self.calibrate_button.pack(side=tk.LEFT, padx=6)
+        self.gaze_button = ttk.Button(
+            toolbar, text="Hide gaze", command=self.toggle_gaze
+        )
+        self.gaze_button.pack(side=tk.LEFT, padx=6)
+
+        self.page_label = ttk.Label(toolbar, text="No PDF loaded")
+        self.page_label.pack(side=tk.LEFT, padx=12)
+
+        self.status_label = ttk.Label(toolbar, text="Look left/right to turn pages")
+        self.status_label.pack(side=tk.RIGHT, padx=12)
+
+        self.canvas = tk.Canvas(root, bg="#202020", highlightthickness=0)
+        self.canvas.pack(fill=tk.BOTH, expand=True)
+        self.canvas.bind("<Configure>", lambda _event: self.render())
+
+    def start_calibration(self):
+        if self.doc is None:
+            return
+        self.calibrator.start()
+        self.canvas.focus_set()
+        print("Calibration started. Look at each target and press SPACE.")
+
+    def toggle_gaze(self):
+        self.show_gaze = not self.show_gaze
+        self.gaze_button.configure(
+            text="Hide gaze" if self.show_gaze else "Show gaze"
+        )
+        self.canvas.focus_set()
+
+    def open_pdf(self):
+        path = filedialog.askopenfilename(
+            title="Choose a PDF",
+            filetypes=[("PDF files", "*.pdf")],
+        )
+        if not path:
+            return
+
+        if self.doc is not None:
+            self.doc.close()
+
+        self.doc = fitz.open(path)
+        self.page_index = 0
+        self.render()
+
+    def previous_page(self):
+        if self.doc is None or self.page_index <= 0:
+            return
+        self.page_index -= 1
+        self.render()
+
+    def next_page(self):
+        if self.doc is None or self.page_index >= self.doc.page_count - 1:
+            return
+        self.page_index += 1
+        self.render()
+
+    def render(self):
+        if self.doc is None:
+            self.calibrate_button.configure(state=tk.DISABLED)
+            self.canvas.delete("all")
+            cw = max(self.canvas.winfo_width(), 1)
+            ch = max(self.canvas.winfo_height(), 1)
+            self.canvas.create_text(
+                cw // 2,
+                ch // 2,
+                text="Open a PDF to begin",
+                fill="white",
+                font=("Segoe UI", 24),
+            )
+            return
+
+        self.calibrate_button.configure(state=tk.NORMAL)
+        cw = max(self.canvas.winfo_width(), 1)
+        ch = max(self.canvas.winfo_height(), 1)
+        page = self.doc.load_page(self.page_index)
+        page_rect = page.rect
+        scale = min(cw / page_rect.width, ch / page_rect.height)
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        self.photo = ImageTk.PhotoImage(image)
+
+        self.canvas.delete("all")
+        x = (cw - pix.width) // 2
+        y = (ch - pix.height) // 2
+        self.canvas.create_image(x, y, anchor=tk.NW, image=self.photo)
+        self.page_label.configure(
+            text=f"Page {self.page_index + 1} / {self.doc.page_count}"
+        )
+
+    def draw_gaze_overlay(self, screen_xy, turn_detector, screen_w):
+        if self.doc is None:
+            return
+
+        cw = self.canvas.winfo_width()
+        ch = self.canvas.winfo_height()
+        if cw <= 1 or ch <= 1:
+            return
+
+        self.canvas.delete("gaze")
+        zone_width = max(20, int(cw * ZONE_WIDTH / screen_w))
+        self.canvas.create_rectangle(
+            0, 0, zone_width, ch,
+            fill="#4a4a4a", stipple="gray25", outline="", tags="gaze",
+        )
+        self.canvas.create_rectangle(
+            cw - zone_width, 0, cw, ch,
+            fill="#4a4a4a", stipple="gray25", outline="", tags="gaze",
+        )
+
+        lh = int(ch * turn_detector.left_fill)
+        rh = int(ch * turn_detector.right_fill)
+        self.canvas.create_rectangle(
+            0, ch - lh, zone_width, ch,
+            fill="#ffb400", outline="", tags="gaze",
+        )
+        self.canvas.create_rectangle(
+            cw - zone_width, ch - rh, cw, ch,
+            fill="#ffb400", outline="", tags="gaze",
+        )
+
+        if self.show_gaze and screen_xy is not None:
+            gx = int(np.clip(screen_xy[0] - self.canvas.winfo_rootx(), 0, cw - 1))
+            gy = int(np.clip(screen_xy[1] - self.canvas.winfo_rooty(), 0, ch - 1))
+            radius = max(8, int(DOT_RADIUS * cw / screen_w))
+            self.canvas.create_oval(
+                gx - radius, gy - radius, gx + radius, gy + radius,
+                fill="#00d66b", outline="white", width=2, tags="gaze",
+            )
+
+        if self.calibrator.active:
+            canvas_x = self.canvas.winfo_rootx()
+            canvas_y = self.canvas.winfo_rooty()
+            for idx, (x, y) in enumerate(self.calibrator.targets):
+                gx = int(round(x - canvas_x))
+                gy = int(round(y - canvas_y))
+                color = "#00ffff" if idx == self.calibrator.target_idx else "#787878"
+                self.canvas.create_oval(
+                    gx - 26, gy - 26, gx + 26, gy + 26,
+                    outline=color, width=3, tags="gaze",
+                )
+                self.canvas.create_oval(
+                    gx - 5, gy - 5, gx + 5, gy + 5,
+                    fill=color, outline=color, tags="gaze",
+                )
+            self.canvas.create_text(
+                30, 30,
+                anchor=tk.NW,
+                text="Look at the highlighted circle and press SPACE",
+                fill="white",
+                font=("Segoe UI", 16, "bold"),
+                tags="gaze",
+            )
+
+        now = time.monotonic()
+        if now < turn_detector.turn_message_until:
+            self.canvas.create_text(
+                cw // 2, 35,
+                text=turn_detector.turn_message,
+                fill="#ffd400",
+                font=("Segoe UI", 22, "bold"),
+                tags="gaze",
+            )
 
 
 def main():
@@ -532,110 +736,158 @@ def main():
     ema_cam = None
     last_update = time.monotonic()
 
-    cv.namedWindow("Gaze Page Turner", cv.WINDOW_NORMAL)
-    cv.setWindowProperty("Gaze Page Turner", cv.WND_PROP_FULLSCREEN, cv.WINDOW_FULLSCREEN)
+    root = tk.Tk()
+    root.title("Automatic Page Turner")
+    root.attributes("-fullscreen", True)
+    root.configure(bg="#202020")
 
-    with vision.FaceLandmarker.create_from_options(build_landmarker_options()) as landmarker:
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                print("Error: Could not read frame. Exiting.")
-                break
+    pdf_viewer = PdfViewer(root, calibrator)
 
-            frame_h, frame_w = frame.shape[:2]
-            display = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
-            rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            timestamp_ms = int(time.monotonic() * 1000)
-            result = landmarker.detect_for_video(mp_image, timestamp_ms)
+    if len(sys.argv) > 1:
+        startup_pdf = sys.argv[1]
+        if Path(startup_pdf).is_file() and startup_pdf.lower().endswith(".pdf"):
+            if pdf_viewer.doc is not None:
+                pdf_viewer.doc.close()
+            pdf_viewer.doc = fitz.open(startup_pdf)
+            pdf_viewer.page_index = 0
+            pdf_viewer.render()
+    else:
+        root.after(100, pdf_viewer.open_pdf)
 
-            cam_xy = None
-            screen_xy = None
-            if result.face_landmarks:
-                face_lm = result.face_landmarks[0]
-                all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
+    root.update_idletasks()
 
-                face_rect = rect_from_points(all_pts, frame_w, frame_h, margin=0.10)
-                right_eye_rect = rect_from_points(all_pts[RIGHT_EYE_INDICES], frame_w, frame_h, margin=0.60)
-                left_eye_rect = rect_from_points(all_pts[LEFT_EYE_INDICES], frame_w, frame_h, margin=0.60)
+    face_margin = 0.10
+    eye_margin = 0.60
+    left_turn_handled = False
+    right_turn_handled = False
 
-                face_crop = crop_repeating_edge(frame, face_rect)
-                left_crop = crop_repeating_edge(frame, left_eye_rect)
-                right_crop = crop_repeating_edge(frame, right_eye_rect)
+    def handle_key(event):
+        nonlocal face_margin, eye_margin
+        key = event.keysym.lower()
 
-                face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
-                left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
-                right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
-                grid = make_face_grid(face_rect, frame_w, frame_h).reshape(1, 625, 1, 1)
+        if key == "escape" or key == "q":
+            on_close()
+        elif key == "left":
+            pdf_viewer.previous_page()
+        elif key == "right":
+            pdf_viewer.next_page()
+        elif key == "c" and pdf_viewer.doc is not None:
+            pdf_viewer.start_calibration()
+        elif key == "bracketleft":
+            face_margin = max(0.0, round(face_margin - 0.05, 2))
+        elif key == "bracketright":
+            face_margin = min(2.0, round(face_margin + 0.05, 2))
+        elif key == "comma":
+            eye_margin = max(0.0, round(eye_margin - 0.05, 2))
+        elif key == "period":
+            eye_margin = min(2.0, round(eye_margin + 0.05, 2))
+        elif key == "space" and cam_xy_state[0] is not None:
+            calibrator.add_sample(cam_xy_state[0])
+            if calibrator.active:
+                print(
+                    f"Captured calibration sample {calibrator.target_idx}/{len(calibrator.targets)}."
+                )
+            elif calibrator.matrix is not None:
+                print("Calibration complete.")
 
-                net.setInput(left_blob, "image_left")
-                net.setInput(right_blob, "image_right")
-                net.setInput(face_blob, "image_face")
-                net.setInput(grid, "facegrid")
+    root.bind("<Key>", handle_key)
+    cam_xy_state = [None]
 
-                pred = net.forward("fc3").reshape(-1)
-                raw_cam = (float(pred[0]), float(pred[1]))
-                cam_xy = raw_cam
+    def process_gaze():
+        nonlocal ema_cam, last_update, left_turn_handled, right_turn_handled
 
-                if ema_cam is None:
-                    ema_cam = np.array(cam_xy, dtype=np.float32)
-                else:
-                    ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(
-                        cam_xy, dtype=np.float32
-                    )
-                cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
+        if not cap.isOpened() or not root.winfo_exists():
+            return
 
-                screen_xy = calibrator.predict(cam_xy)
+        ret, frame = cap.read()
+        if not ret:
+            root.after(30, process_gaze)
+            return
 
-            now = time.monotonic()
-            dt = max(0.0, now - last_update)
-            last_update = now
-            turn_detector.update(screen_xy, screen_w, now, dt)
+        frame_h, frame_w = frame.shape[:2]
+        rgb = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        timestamp_ms = int(time.monotonic() * 1000)
+        result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
-            if screen_xy is not None:
-                marker_x = int(np.clip(screen_xy[0], 0, screen_w - 1))
-                marker_y = int(np.clip(screen_xy[1], 0, screen_h - 1))
-                cv.circle(display, (marker_x, marker_y), 8, (0, 255, 0), -1)
+        cam_xy = None
+        screen_xy = None
+        if result.face_landmarks:
+            face_lm = result.face_landmarks[0]
+            all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
 
-            turn_detector.draw(display, now)
-
-            cv.putText(
-                display,
-                calibrator.status_text(),
-                (20, screen_h - 20),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (255, 255, 0),
-                2,
+            face_rect = rect_from_points(all_pts, frame_w, frame_h, margin=face_margin)
+            right_eye_rect = rect_from_points(
+                all_pts[RIGHT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
+            )
+            left_eye_rect = rect_from_points(
+                all_pts[LEFT_EYE_INDICES], frame_w, frame_h, margin=eye_margin
             )
 
-            cv.imshow("Gaze Page Turner", display)
+            face_crop = crop_repeating_edge(frame, face_rect)
+            left_crop = crop_repeating_edge(frame, left_eye_rect)
+            right_crop = crop_repeating_edge(frame, right_eye_rect)
 
-            key = cv.waitKey(1) & 0xFF
-            if key == ord("q"):
-                break
+            face_blob = preprocess_crop(face_crop, mean_face)[np.newaxis, ...]
+            left_blob = preprocess_crop(left_crop, mean_left)[np.newaxis, ...]
+            right_blob = preprocess_crop(right_crop, mean_right)[np.newaxis, ...]
+            grid = make_face_grid(face_rect, frame_w, frame_h).reshape(1, 625, 1, 1)
 
-            margin_step = 0.05
-            if key == ord("["):
-                face_margin = max(0.0, round(face_margin - margin_step, 2))
-            elif key == ord("]"):
-                face_margin = min(2.0, round(face_margin + margin_step, 2))
-            elif key == ord(","):
-                eye_margin = max(0.0, round(eye_margin - margin_step, 2))
-            elif key == ord("."):
-                eye_margin = min(2.0, round(eye_margin + margin_step, 2))
+            net.setInput(left_blob, "image_left")
+            net.setInput(right_blob, "image_right")
+            net.setInput(face_blob, "image_face")
+            net.setInput(grid, "facegrid")
 
-            if key == ord("c"):
-                calibrator.start()
-                print("Calibration started. Look at each target and press SPACE.")
-            if key == 32 and cam_xy is not None:
-                calibrator.add_sample(cam_xy)
-                if calibrator.active:
-                    idx = calibrator.target_idx
-                    total = len(calibrator.targets)
-                    print(f"Captured calibration sample {idx}/{total}.")
-                elif calibrator.matrix is not None:
-                    print("Calibration complete.")
+            pred = net.forward("fc3").reshape(-1)
+            raw_cam = (float(pred[0]), float(pred[1]))
+            cam_xy = raw_cam
+
+            if ema_cam is None:
+                ema_cam = np.array(cam_xy, dtype=np.float32)
+            else:
+                ema_cam = SMOOTHING * ema_cam + (1.0 - SMOOTHING) * np.array(
+                    cam_xy, dtype=np.float32
+                )
+            cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
+            screen_xy = calibrator.predict(cam_xy)
+
+        cam_xy_state[0] = cam_xy
+
+        now = time.monotonic()
+        dt = max(0.0, now - last_update)
+        last_update = now
+        turn_detector.update(screen_xy, screen_w, now, dt)
+
+        if turn_detector.left_turn and not left_turn_handled:
+            pdf_viewer.previous_page()
+            left_turn_handled = True
+        elif not turn_detector.left_turn:
+            left_turn_handled = False
+
+        if turn_detector.right_turn and not right_turn_handled:
+            pdf_viewer.next_page()
+            right_turn_handled = True
+        elif not turn_detector.right_turn:
+            right_turn_handled = False
+
+        pdf_viewer.draw_gaze_overlay(screen_xy, turn_detector, screen_w)
+
+        root.update_idletasks()
+        root.update()
+        root.after(1, process_gaze)
+
+    def on_close():
+        cap.release()
+        cv.destroyAllWindows()
+        if pdf_viewer.doc is not None:
+            pdf_viewer.doc.close()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+
+    with vision.FaceLandmarker.create_from_options(build_landmarker_options()) as landmarker:
+        process_gaze()
+        root.mainloop()
 
 
 if __name__ == "__main__":
