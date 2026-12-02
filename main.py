@@ -361,7 +361,7 @@ def approximate_screen_position(cam_xy, screen_w, screen_h):
 
 def build_landmarker_options():
     return vision.FaceLandmarkerOptions(
-        base_options=python.BaseOptions(model_asset_path="face_landmarker.task"),
+        base_options=python.BaseOptions(model_asset_path="models\snapshots\face_landmarker.task"),
         running_mode=vision.RunningMode.VIDEO,
         num_faces=1,
         min_face_detection_confidence=0.5,
