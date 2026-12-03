@@ -3,9 +3,8 @@
 
 import argparse
 import csv
-from datetime import datetime
+import math
 from pathlib import Path
-import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -52,7 +51,19 @@ def calculate_accuracy(counts):
 class MetricsCsv:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.handle = path.open("w", newline="", encoding="utf-8")
+        self.path = path
+        suffix_number = 1
+        while True:
+            try:
+                self.handle = self.path.open(
+                    "x", newline="", encoding="utf-8"
+                )
+                break
+            except FileExistsError:
+                self.path = path.with_name(
+                    f"{path.stem}_{suffix_number}{path.suffix}"
+                )
+                suffix_number += 1
         self.writer = csv.writer(self.handle)
         self.counts = {label: 0 for label in OUTCOMES}
         self.record_number = 0
@@ -60,7 +71,6 @@ class MetricsCsv:
         self.writer.writerow(
             [
                 "record",
-                "timestamp",
                 "outcome",
                 "true_positives",
                 "false_positives",
@@ -76,7 +86,6 @@ class MetricsCsv:
         self.writer.writerow(
             [
                 record,
-                datetime.now().astimezone().isoformat(timespec="seconds"),
                 outcome,
                 self.counts["TP"],
                 self.counts["FP"],
@@ -413,6 +422,11 @@ def main():
     turn_detector = GazeTurnDetector(
         ZONE_WIDTH, FILL_SECONDS, TURN_MESSAGE_SECONDS
     )
+    camera_fps = cap.get(cv.CAP_PROP_FPS)
+    if not math.isfinite(camera_fps) or camera_fps <= 0:
+        camera_fps = 30.0
+    turn_detector.fill_seconds *= camera_fps
+    turn_detector.message_seconds *= camera_fps
 
     recorder = None
     view = None
@@ -426,7 +440,7 @@ def main():
 
         current_cam_xy = [None]
         ema_cam = None
-        last_update = time.monotonic()
+        frame_count = 0
         left_turn_handled = False
         right_turn_handled = False
         turn_count = 0
@@ -459,7 +473,7 @@ def main():
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
         def process_frame():
-            nonlocal ema_cam, last_update
+            nonlocal ema_cam, frame_count
             nonlocal left_turn_handled, right_turn_handled
             nonlocal turn_count, last_turn
 
@@ -482,10 +496,8 @@ def main():
             current_cam_xy[0] = cam_xy
             screen_xy = calibrator.predict(cam_xy) if cam_xy is not None else None
 
-            now = time.monotonic()
-            dt = max(0.0, now - last_update)
-            last_update = now
-            turn_detector.update(screen_xy, screen_w, now, dt)
+            frame_count += 1
+            turn_detector.update(screen_xy, screen_w, frame_count, 1)
 
             if turn_detector.left_turn and not left_turn_handled:
                 turn_count += 1
@@ -525,7 +537,7 @@ def main():
             view.close()
         if recorder is not None:
             recorder.close()
-            print(f"Evaluation CSV saved to: {args.output_csv}")
+            print(f"Evaluation CSV saved to: {recorder.path}")
 
 
 if __name__ == "__main__":
