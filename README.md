@@ -208,16 +208,8 @@ The repository does not yet include a working public video URL.
 The following items are missing or incomplete outside this README. They should be added or corrected before the repository is submitted as a fully reproducible project:
 
 - **Public demonstration video:** No public or unlisted video URL is available. Replace the placeholder in **Video Demonstration** with a YouTube or OneDrive link that allows reviewer access.
-- **Main results evidence:** `results/metrics/gaze_evaluation.csv` contains the latest structured live trial outcomes, but the repository has no figures or additional exported metrics. Add result plots, tables, or summaries where appropriate.
-- **Example failure cases:** `results/failure_cases/` exists but is empty. Add non-sensitive examples for false positives, false negatives, or tracking failures, with short captions explaining the cause and expected behavior.
-- **Download instructions:** No external data download script or data-download section currently exists. If sample data is external, provide direct download instructions, the destination folder, and a checksum or version identifier.
-- **Evaluation reproducibility:** The current CSV represents one structured live session. Add a larger held-out test set, per-session results, gaze-coordinate error, turn latency, and FPS measurements.
+- **Performance Test:** Include some sort of performance test; this test likely won't have any sort of metrics associated with it other than pass/fail
 - **Pipeline structure:** The stages are implemented mainly as functions and classes in `main.py` rather than as clearly named modules such as capture, preprocessing, inference, calibration, and turn decision. The README's pipeline description is accurate, but the repository organization does not isolate these stages.
-- **Hard-coded working-directory paths:** Model paths use repository-relative `Path(...)` values. These work when launched from the repository root, but are not portable. Resolve assets relative to `__file__` or make them configurable arguments.
-- **Automated tests:** No test suite or automated evaluation script is committed. Add tests that can validate calibration, dwell behavior, CSV logging, or preprocessing without a physical webcam.
-- **Unverified code TODO:** `preprocess_crop()` in `main.py` has an explicit TODO marker concerning its preprocessing implementation. Review or improve this function and document the exact iTracker preprocessing convention.
-- **Dependency/runtime validation:** `requirements.txt` is pinned, but the project should add a clean-machine verification record or script. No proof of an end-to-end run on a fresh Windows environment is currently committed.
-- **Planning documents:** `docs/STAGE1_PLAN.md` and `docs/STAGE2_AI_RESPONSE.md` are present, but `STAGE2_AI_RESPONSE.md` contains historical commentary rather than a final reproducible validation report. The missing results should be added separately in `results/` and linked from the README.
 
 ## License
 

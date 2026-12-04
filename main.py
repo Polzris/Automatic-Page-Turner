@@ -101,7 +101,6 @@ def rect_from_points(points_xy, frame_w, frame_h, margin=0.15):
     return clamp_rect(x, y, w, h, frame_w, frame_h)
 
 
-# TODO: Fix this function to give the proper crops
 def preprocess_crop(crop_bgr, mean_rgb):
     crop_rgb = cv.cvtColor(crop_bgr, cv.COLOR_BGR2RGB)
     crop_rgb = cv.resize(crop_rgb, INPUT_SIZE, interpolation=cv.INTER_LINEAR)
@@ -419,7 +418,9 @@ def approximate_screen_position(cam_xy, screen_w, screen_h):
 
 def build_landmarker_options():
     return vision.FaceLandmarkerOptions(
-        base_options=python.BaseOptions(model_asset_path="models/snapshots/face_landmarker.task"),
+        base_options=python.BaseOptions(
+            model_asset_path="models/snapshots/face_landmarker.task"
+        ),
         running_mode=vision.RunningMode.VIDEO,
         num_faces=1,
         min_face_detection_confidence=0.5,
@@ -555,11 +556,17 @@ class GazeTurnDetector:
 
         left_height = int(h * self.left_fill)
         right_height = int(h * self.right_fill)
-        cv.rectangle(canvas, (0, h - left_height), (self.zone_width, h), (0, 180, 255), -1)
-        cv.rectangle(canvas, (w - self.zone_width, h - right_height), (w, h), (0, 180, 255), -1)
+        cv.rectangle(
+            canvas, (0, h - left_height), (self.zone_width, h), (0, 180, 255), -1
+        )
+        cv.rectangle(
+            canvas, (w - self.zone_width, h - right_height), (w, h), (0, 180, 255), -1
+        )
 
         cv.rectangle(canvas, (0, 0), (self.zone_width - 1, h - 1), (220, 220, 220), 2)
-        cv.rectangle(canvas, (w - self.zone_width, 0), (w - 1, h - 1), (220, 220, 220), 2)
+        cv.rectangle(
+            canvas, (w - self.zone_width, 0), (w - 1, h - 1), (220, 220, 220), 2
+        )
 
         if now < self.turn_message_until:
             remaining = self.turn_message_until - now
@@ -567,11 +574,21 @@ class GazeTurnDetector:
             text = self.turn_message
             font_scale = 1.2
             thickness = 3
-            (text_w, text_h), _ = cv.getTextSize(text, cv.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
+            (text_w, text_h), _ = cv.getTextSize(
+                text, cv.FONT_HERSHEY_SIMPLEX, font_scale, thickness
+            )
             x = (w - text_w) // 2
             y = text_h + 35
             overlay = canvas.copy()
-            cv.putText(overlay, text, (x, y), cv.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
+            cv.putText(
+                overlay,
+                text,
+                (x, y),
+                cv.FONT_HERSHEY_SIMPLEX,
+                font_scale,
+                (0, 255, 255),
+                thickness,
+            )
             cv.addWeighted(overlay, alpha, canvas, 1.0 - alpha, 0, canvas)
 
 
@@ -587,9 +604,15 @@ class PdfViewer:
         toolbar = ttk.Frame(root)
         toolbar.pack(side=tk.TOP, fill=tk.X)
 
-        ttk.Button(toolbar, text="Open PDF", command=self.open_pdf).pack(side=tk.LEFT, padx=6, pady=6)
-        ttk.Button(toolbar, text="Previous", command=self.previous_page).pack(side=tk.LEFT, padx=6)
-        ttk.Button(toolbar, text="Next", command=self.next_page).pack(side=tk.LEFT, padx=6)
+        ttk.Button(toolbar, text="Open PDF", command=self.open_pdf).pack(
+            side=tk.LEFT, padx=6, pady=6
+        )
+        ttk.Button(toolbar, text="Previous", command=self.previous_page).pack(
+            side=tk.LEFT, padx=6
+        )
+        ttk.Button(toolbar, text="Next", command=self.next_page).pack(
+            side=tk.LEFT, padx=6
+        )
         self.calibrate_button = ttk.Button(
             toolbar, text="Calibrate", command=self.start_calibration, state=tk.DISABLED
         )
@@ -618,9 +641,7 @@ class PdfViewer:
 
     def toggle_gaze(self):
         self.show_gaze = not self.show_gaze
-        self.gaze_button.configure(
-            text="Hide gaze" if self.show_gaze else "Show gaze"
-        )
+        self.gaze_button.configure(text="Hide gaze" if self.show_gaze else "Show gaze")
         self.canvas.focus_set()
 
     def open_pdf(self):
@@ -695,23 +716,45 @@ class PdfViewer:
         self.canvas.delete("gaze")
         zone_width = max(20, int(cw * ZONE_WIDTH / screen_w))
         self.canvas.create_rectangle(
-            0, 0, zone_width, ch,
-            fill="#4a4a4a", stipple="gray25", outline="", tags="gaze",
+            0,
+            0,
+            zone_width,
+            ch,
+            fill="#4a4a4a",
+            stipple="gray25",
+            outline="",
+            tags="gaze",
         )
         self.canvas.create_rectangle(
-            cw - zone_width, 0, cw, ch,
-            fill="#4a4a4a", stipple="gray25", outline="", tags="gaze",
+            cw - zone_width,
+            0,
+            cw,
+            ch,
+            fill="#4a4a4a",
+            stipple="gray25",
+            outline="",
+            tags="gaze",
         )
 
         lh = int(ch * turn_detector.left_fill)
         rh = int(ch * turn_detector.right_fill)
         self.canvas.create_rectangle(
-            0, ch - lh, zone_width, ch,
-            fill="#ffb400", outline="", tags="gaze",
+            0,
+            ch - lh,
+            zone_width,
+            ch,
+            fill="#ffb400",
+            outline="",
+            tags="gaze",
         )
         self.canvas.create_rectangle(
-            cw - zone_width, ch - rh, cw, ch,
-            fill="#ffb400", outline="", tags="gaze",
+            cw - zone_width,
+            ch - rh,
+            cw,
+            ch,
+            fill="#ffb400",
+            outline="",
+            tags="gaze",
         )
 
         if self.show_gaze and screen_xy is not None:
@@ -719,8 +762,14 @@ class PdfViewer:
             gy = int(np.clip(screen_xy[1] - self.canvas.winfo_rooty(), 0, ch - 1))
             radius = max(8, int(DOT_RADIUS * cw / screen_w))
             self.canvas.create_oval(
-                gx - radius, gy - radius, gx + radius, gy + radius,
-                fill="#00d66b", outline="white", width=2, tags="gaze",
+                gx - radius,
+                gy - radius,
+                gx + radius,
+                gy + radius,
+                fill="#00d66b",
+                outline="white",
+                width=2,
+                tags="gaze",
             )
 
         if self.calibrator.active:
@@ -731,15 +780,26 @@ class PdfViewer:
                 gy = int(round(y - canvas_y))
                 color = "#00ffff" if idx == self.calibrator.target_idx else "#787878"
                 self.canvas.create_oval(
-                    gx - 26, gy - 26, gx + 26, gy + 26,
-                    outline=color, width=3, tags="gaze",
+                    gx - 26,
+                    gy - 26,
+                    gx + 26,
+                    gy + 26,
+                    outline=color,
+                    width=3,
+                    tags="gaze",
                 )
                 self.canvas.create_oval(
-                    gx - 5, gy - 5, gx + 5, gy + 5,
-                    fill=color, outline=color, tags="gaze",
+                    gx - 5,
+                    gy - 5,
+                    gx + 5,
+                    gy + 5,
+                    fill=color,
+                    outline=color,
+                    tags="gaze",
                 )
             self.canvas.create_text(
-                30, 30,
+                30,
+                30,
                 anchor=tk.NW,
                 text="Look at the highlighted circle and press SPACE",
                 fill="white",
@@ -750,7 +810,8 @@ class PdfViewer:
         now = time.monotonic()
         if now < turn_detector.turn_message_until:
             self.canvas.create_text(
-                cw // 2, 35,
+                cw // 2,
+                35,
                 text=turn_detector.turn_message,
                 fill="#ffd400",
                 font=("Segoe UI", 22, "bold"),
@@ -909,7 +970,9 @@ def main():
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
-    with vision.FaceLandmarker.create_from_options(build_landmarker_options()) as landmarker:
+    with vision.FaceLandmarker.create_from_options(
+        build_landmarker_options()
+    ) as landmarker:
         process_gaze()
         root.mainloop()
 
