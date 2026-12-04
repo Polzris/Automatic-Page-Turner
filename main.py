@@ -15,6 +15,7 @@ from tkinter import filedialog, ttk
 import pymupdf as fitz
 from PIL import Image, ImageTk
 
+# --- Configuration ---
 MODEL_DEF = Path("models/itracker_deploy.prototxt")
 MODEL_WEIGHTS = Path("models/snapshots/itracker25x_iter_92000.caffemodel")
 MEAN_FACE = Path("models/mean_images/mean_face_224.mat")
@@ -30,10 +31,6 @@ ZONE_WIDTH = int(DOT_RADIUS * 5)
 FILL_SECONDS = 1.75
 TURN_MESSAGE_SECONDS = 3.0
 
-# Tight eye contours from MediaPipe Face Mesh.
-RIGHT_EYE_INDICES = [33, 133, 159, 145, 160, 144, 158, 153, 173]
-LEFT_EYE_INDICES = [362, 263, 386, 374, 387, 373, 385, 380, 398]
-
 
 def get_screen_size():
     try:
@@ -43,9 +40,10 @@ def get_screen_size():
         return 1920, 1080
 
 
-def load_mean_image(path):
-    mat = sio.loadmat(str(path))
-    return mat["image_mean"].astype(np.float32)  # / 255.0
+# --- Stage 2: Face detection and landmarks ---
+# Tight eye contours from MediaPipe Face Mesh.
+RIGHT_EYE_INDICES = [33, 133, 159, 145, 160, 144, 158, 153, 173]
+LEFT_EYE_INDICES = [362, 263, 386, 374, 387, 373, 385, 380, 398]
 
 
 def clamp_rect(x, y, w, h, frame_w, frame_h):
@@ -101,10 +99,35 @@ def rect_from_points(points_xy, frame_w, frame_h, margin=0.15):
     return clamp_rect(x, y, w, h, frame_w, frame_h)
 
 
+def landmarks_to_pixels(face_landmarks, frame_w, frame_h):
+    pts = np.array(
+        [(lm.x * frame_w, lm.y * frame_h) for lm in face_landmarks], dtype=np.float32
+    )
+    return pts
+
+
+def build_landmarker_options():
+    return vision.FaceLandmarkerOptions(
+        base_options=python.BaseOptions(
+            model_asset_path="models/snapshots/face_landmarker.task"
+        ),
+        running_mode=vision.RunningMode.VIDEO,
+        num_faces=1,
+        min_face_detection_confidence=0.5,
+        min_tracking_confidence=0.5,
+    )
+
+
+# --- Stage 3: Gaze classification ---
+def load_mean_image(path):
+    mat = sio.loadmat(str(path))
+    return mat["image_mean"].astype(np.float32)
+
+
 def preprocess_crop(crop_bgr, mean_rgb):
     crop_rgb = cv.cvtColor(crop_bgr, cv.COLOR_BGR2RGB)
     crop_rgb = cv.resize(crop_rgb, INPUT_SIZE, interpolation=cv.INTER_LINEAR)
-    crop_rgb = crop_rgb.astype(np.float32)  # / 255.0
+    crop_rgb = crop_rgb.astype(np.float32)
     crop_rgb = crop_rgb - mean_rgb
     return np.transpose(crop_rgb, (2, 0, 1))
 
@@ -135,11 +158,17 @@ def make_face_grid(face_rect, frame_w, frame_h, grid_size=GRID_SIZE):
     return grid.T.reshape(-1)
 
 
-def landmarks_to_pixels(face_landmarks, frame_w, frame_h):
-    pts = np.array(
-        [(lm.x * frame_w, lm.y * frame_h) for lm in face_landmarks], dtype=np.float32
-    )
-    return pts
+def load_itracker_net(model_def, model_weights):
+    if hasattr(cv.dnn, "readNetFromCaffe"):
+        return cv.dnn.readNetFromCaffe(str(model_def), str(model_weights))
+
+    if hasattr(cv.dnn, "readNet"):
+        try:
+            return cv.dnn.readNet(str(model_weights), str(model_def), "caffe")
+        except TypeError:
+            return cv.dnn.readNet(str(model_weights), str(model_def))
+
+    raise RuntimeError("OpenCV DNN Caffe loader is unavailable in this build.")
 
 
 def estimate_camera_gaze(
@@ -161,6 +190,7 @@ def estimate_camera_gaze(
 
     cam_xy = None
     if result.face_landmarks:
+        # Stage 2 provides face and eye regions; Stage 3 classifies the crops.
         face_lm = result.face_landmarks[0]
         all_pts = landmarks_to_pixels(face_lm, frame_w, frame_h)
 
@@ -198,6 +228,18 @@ def estimate_camera_gaze(
         cam_xy = (float(ema_cam[0]), float(ema_cam[1]))
 
     return cam_xy, ema_cam
+
+
+# --- Stage 4: Map gaze to a screen position ---
+def approximate_screen_position(cam_xy, screen_w, screen_h):
+    range_x_cm = 15.0
+    range_y_cm = 10.0
+    x = screen_w / 2 + cam_xy[0] * screen_w / (2 * range_x_cm)
+    y = screen_h / 2 + cam_xy[1] * screen_h / (2 * range_y_cm)
+    return (
+        float(np.clip(x, 0, screen_w - 1)),
+        float(np.clip(y, 0, screen_h - 1)),
+    )
 
 
 class AffineCalibrator:
@@ -405,81 +447,7 @@ def draw_gaze_screen(
     return screen
 
 
-def approximate_screen_position(cam_xy, screen_w, screen_h):
-    range_x_cm = 15.0
-    range_y_cm = 10.0
-    x = screen_w / 2 + cam_xy[0] * screen_w / (2 * range_x_cm)
-    y = screen_h / 2 + cam_xy[1] * screen_h / (2 * range_y_cm)
-    return (
-        float(np.clip(x, 0, screen_w - 1)),
-        float(np.clip(y, 0, screen_h - 1)),
-    )
-
-
-def build_landmarker_options():
-    return vision.FaceLandmarkerOptions(
-        base_options=python.BaseOptions(
-            model_asset_path="models/snapshots/face_landmarker.task"
-        ),
-        running_mode=vision.RunningMode.VIDEO,
-        num_faces=1,
-        min_face_detection_confidence=0.5,
-        min_tracking_confidence=0.5,
-    )
-
-
-def load_itracker_net(model_def, model_weights):
-    if hasattr(cv.dnn, "readNetFromCaffe"):
-        return cv.dnn.readNetFromCaffe(str(model_def), str(model_weights))
-
-    if hasattr(cv.dnn, "readNet"):
-        try:
-            return cv.dnn.readNet(str(model_weights), str(model_def), "caffe")
-        except TypeError:
-            return cv.dnn.readNet(str(model_weights), str(model_def))
-
-    raise RuntimeError("OpenCV DNN Caffe loader is unavailable in this build.")
-
-
-def make_crop_preview(
-    face_crop, left_crop, right_crop, screen_w, screen_h, face_margin, eye_margin
-):
-    crops = []
-    for label, crop in (
-        ("Face", face_crop),
-        ("Left eye", left_crop),
-        ("Right eye", right_crop),
-    ):
-        if crop is None:
-            panel = np.zeros((224, 224, 3), dtype=np.uint8)
-        else:
-            panel = cv.resize(crop, (224, 224), interpolation=cv.INTER_NEAREST)
-        cv.putText(
-            panel,
-            label,
-            (12, 28),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (0, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-        crops.append(panel)
-    preview = np.hstack(crops)
-    preview = cv.resize(preview, (screen_w, screen_h), interpolation=cv.INTER_NEAREST)
-    cv.putText(
-        preview,
-        f"Face margin: {face_margin:.2f} ([ / ])   Eye margin: {eye_margin:.2f} (, / .)   F: gaze view",
-        (30, screen_h - 30),
-        cv.FONT_HERSHEY_SIMPLEX,
-        0.8,
-        (255, 255, 255),
-        2,
-        cv.LINE_AA,
-    )
-    return preview
-
-
+# --- Stage 5: Decide whether to turn a page ---
 class GazeTurnDetector:
     def __init__(self, zone_width, fill_seconds, message_seconds):
         self.zone_width = zone_width
@@ -592,6 +560,46 @@ class GazeTurnDetector:
             cv.addWeighted(overlay, alpha, canvas, 1.0 - alpha, 0, canvas)
 
 
+def make_crop_preview(
+    face_crop, left_crop, right_crop, screen_w, screen_h, face_margin, eye_margin
+):
+    crops = []
+    for label, crop in (
+        ("Face", face_crop),
+        ("Left eye", left_crop),
+        ("Right eye", right_crop),
+    ):
+        if crop is None:
+            panel = np.zeros((224, 224, 3), dtype=np.uint8)
+        else:
+            panel = cv.resize(crop, (224, 224), interpolation=cv.INTER_NEAREST)
+        cv.putText(
+            panel,
+            label,
+            (12, 28),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 255, 255),
+            2,
+            cv.LINE_AA,
+        )
+        crops.append(panel)
+    preview = np.hstack(crops)
+    preview = cv.resize(preview, (screen_w, screen_h), interpolation=cv.INTER_NEAREST)
+    cv.putText(
+        preview,
+        f"Face margin: {face_margin:.2f} ([ / ])   Eye margin: {eye_margin:.2f} (, / .)   F: gaze view",
+        (30, screen_h - 30),
+        cv.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        (255, 255, 255),
+        2,
+        cv.LINE_AA,
+    )
+    return preview
+
+
+# --- Presentation: PDF viewer and gaze feedback ---
 class PdfViewer:
     def __init__(self, root, calibrator):
         self.root = root
@@ -820,6 +828,8 @@ class PdfViewer:
 
 
 def main():
+    # --- Runtime orchestration ---
+    # Stage 3 setup: load the gaze classifier and its input means.
     if not MODEL_DEF.exists() or not MODEL_WEIGHTS.exists():
         print("Error: Caffe model files were not found.")
         print(f"Expected: {MODEL_DEF} and {MODEL_WEIGHTS}")
@@ -844,6 +854,7 @@ def main():
         )
         return
 
+    # Stage 1: open the camera feed used to produce frames for the pipeline.
     cap = cv.VideoCapture(0)
     if not cap.isOpened():
         print("Error: Could not open camera.")
@@ -912,6 +923,8 @@ def main():
     root.bind("<Key>", handle_key)
     cam_xy_state = [None]
 
+    # Stages 2-5: detect landmarks, classify gaze, map it to the screen,
+    # then update the page-turn decision for each camera frame.
     def process_gaze():
         nonlocal ema_cam, last_update, left_turn_handled, right_turn_handled
 
@@ -978,4 +991,5 @@ def main():
 
 
 if __name__ == "__main__":
+    # Start the camera-to-page-turn application.
     main()
