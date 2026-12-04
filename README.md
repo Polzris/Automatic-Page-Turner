@@ -1,27 +1,28 @@
 # Automatic Page Turner
 
-Automatic Page Turner is a Windows application that uses a webcam to estimate gaze and change PDF pages. It combines MediaPipe Face Landmarker with an iTracker Caffe model and optional affine calibration. Looking into the left or right side of the screen for a configurable dwell period triggers a previous-page or next-page action.
+Automatic Page Turner is a Windows application that uses a webcam to estimate gaze and change PDF pages. Its iTracker pipeline combines MediaPipe Face Landmarker with an iTracker Caffe model and a required nine-point affine calibration. Looking into the left or right side of the screen for the configured dwell period triggers a previous-page or next-page action.
 
-This repository currently provides:
+The repository provides:
 
 - a fullscreen PDF viewer in `main.py`;
-- a landmark-based baseline PDF viewer and evaluator in `baseline.py`;
-- a fullscreen iTracker gaze evaluation interface in `evaluate.py`; and
-- the model and mean-image assets used by the applications.
+- a landmark-based baseline viewer with an integrated evaluator in `baseline.py`;
+- a fullscreen iTracker gaze evaluation interface in `evaluate.py`;
+- the MediaPipe and iTracker model assets and preprocessing means; and
+- example failure-case images and saved evaluation CSVs under `results/`.
 
 ## How It Works
 
-1. OpenCV captures frames from the default webcam.
+The main gaze pipeline in `main.py` and `evaluate.py`:
+
+1. OpenCV captures frames from camera device `0`.
 2. MediaPipe Face Landmarker detects one face and its landmarks.
-3. The program creates 224 × 224 crops for the face and two eye regions, plus a 25 × 25 face-grid vector.
-4. OpenCV's DNN module runs the iTracker Caffe network and reads gaze coordinates from `fc3`.
-5. A `0.85` EMA smoothing factor reduces jitter in the predicted camera coordinates.
-6. A nine-point affine calibration maps camera coordinates to screen coordinates.
-7. A dwell detector fills for 1.75 seconds in a left or right screen zone. It triggers only once per dwell, and the turn remains guarded until the gaze returns outside the zone.
+3. The application extracts 224 × 224 face and eye crops and a 25 × 25 face-grid vector.
+4. OpenCV DNN runs the iTracker Caffe network and reads gaze coordinates from `fc3`.
+5. An EMA with a `0.85` smoothing factor reduces jitter in the camera-coordinate predictions.
+6. A nine-point affine calibration maps camera coordinates to screen coordinates. Gaze-based page turning is inactive until calibration is complete.
+7. The dwell detector fills a left or right screen zone over 1.75 seconds. It triggers once per dwell and rearms after the gaze leaves the zone.
 
-Without calibration, `main.py` uses a fixed approximation from camera coordinates to screen coordinates. In `evaluate.py`, gaze turns are usable only after a calibration matrix has been fitted.
-
-`baseline.py` uses the MediaPipe eye landmarks directly instead of iTracker coordinates. It issues a page-turn command only after a continuous left or right direction for 1.75 seconds; up, down, center, and missing-face detections do not turn pages. Its integrated evaluator uses these discrete turn commands and does not require calibration.
+`baseline.py` instead estimates horizontal and vertical viewing directions from MediaPipe eye and iris landmarks. A continuous left or right direction for 1.75 seconds triggers a page turn; up, down, center, and missing-face detections do not. Its integrated evaluator does not require gaze calibration.
 
 ## Repository Layout
 
@@ -44,7 +45,7 @@ results/
     baseline_evaluation.csv     Baseline evaluator outcomes and summary
   metrics/
     gaze_evaluation.csv         Latest structured live trial outcomes and summary
-  README.md                     Placeholder; evidence limitations are described below
+  ex_failure_cases/             Example images showing challenging face/eye conditions
 docs/
   STAGE1_PLAN.md                Original project plan and proposed validation protocol
   STAGE2_AI_RESPONSE.md         AI critique and the team's written response
@@ -54,11 +55,11 @@ No training scripts or original training datasets are committed in this reposito
 
 ## Requirements
 
-- Windows, because `main.py` and `evaluate.py` use Windows screen-size APIs.
+- Windows (the application uses Windows screen-size APIs).
 - Python and a virtual environment.
 - A working webcam.
 - A PDF only for the PDF-viewing workflow.
-- The model files listed above.
+- The model files listed above. The main and iTracker evaluation apps need the iTracker weights and means; all three apps use the MediaPipe Face Landmarker model.
 
 Install the pinned dependencies:
 
@@ -90,13 +91,9 @@ The viewer opens fullscreen. Use the toolbar to open a PDF and switch pages, or 
 - `C`: start nine-point calibration, but only after a PDF is loaded;
 - `Space`: capture a gaze sample for the highlighted calibration target;
 - `Left` / `Right`: previous / next page manually;
-- `[` / `]`: decrease / increase the face-crop margin;
-- `,` / `.`: decrease / increase the eye-crop margin;
 - `Q` / `Escape`: exit.
 
-You can also select **Calibrate** in the toolbar and press `Space` at each of nine targets. Calibration replaces the fixed gaze approximation with a least-squares affine mapping fitted from the captured samples.
-
-A PDF file is not committed to this repository. PDFs remain local and are opened through a file dialog or command-line argument.
+Select **Calibrate** in the toolbar and press `Space` while looking at each of the nine targets. Gaze-based page turning becomes active after calibration fits a least-squares affine mapping. Manual page navigation is available regardless of calibration.
 
 ## Run the Baseline Viewer and Evaluator
 
@@ -114,19 +111,7 @@ The evaluator records turn commands even when the PDF is already at its first or
 
 ## Reproducibility and Data
 
-The model weights and preprocessing mean files are already included in `models/`, so no model download is required. Reviewers must provide their own Windows webcam and, for PDF viewing, their own PDF file.
-
-**TODO — Small evaluation dataset or sample input:** No committed sample PDF or recorded webcam dataset is available. Add a non-sensitive sample PDF or short synthetic/recorded webcam test clip and document the exact command that uses it.
-
-**TODO — Download instructions:** If a sample PDF or evaluation recording is hosted externally, add a direct download link and checksum here.
-
-A reviewer can start the live evaluator with:
-
-```powershell
-python evaluate.py --output-csv results/metrics/gaze_evaluation.csv
-```
-
-> The evaluator requires a usable webcam and PDF. After calibration, it runs randomized five-second trials and records outcomes automatically.
+The model weights and preprocessing means are included in `models/`; no model download is required. Users must provide their own webcam; the repository does not include recorded webcam input. A sample PDF is supplied, or the user may upload their own. The evaluator writes trial data to CSV; see [Run the Live Evaluator](#run-the-live-evaluator).
 
 ## Run the Live Evaluator
 
@@ -134,7 +119,7 @@ python evaluate.py --output-csv results/metrics/gaze_evaluation.csv
 python evaluate.py
 ```
 
-`evaluate.py` opens a fullscreen test interface. Open a multi-page PDF and move to a page away from either end before calibrating; randomized trials begin after calibration completes.
+`evaluate.py` opens a fullscreen test interface. Open a multi-page PDF and move to a page away from either end before calibrating; gaze turns are counted only when they successfully change the PDF page. Randomized trials begin after calibration completes.
 
 ### Calibration
 
@@ -162,38 +147,35 @@ The evaluator creates a new CSV at the requested destination, adding a numeric s
 python evaluate.py --output-csv "C:\path\to\gaze-evaluation.csv"
 ```
 
-Each completed trial adds a row containing its command, outcome, cumulative counts, and accuracy. A final `SUMMARY` row is written when the application closes.
+Each completed trial adds a row containing its command, outcome, cumulative counts, and accuracy. A final `SUMMARY` row is written when the application closes. If the requested CSV path already exists, the evaluator creates a suffixed filename rather than overwriting it.
 
 ## Current Evaluation Status
 
-The latest structured evaluation CSV, [gaze_evaluation.csv](./results/metrics/gaze_evaluation.csv), contains 49 completed trials and reports 95.9% accuracy (47/49):
+The saved gaze-evaluation CSV, [gaze_evaluation.csv](./results/metrics/gaze_evaluation.csv), contains 49 completed trials and reports 95.9% accuracy (47/49):
 
 - true positives: 27
 - false positives: 0
 - true negatives: 20
 - false negatives: 2
 
-By prompt, the run recorded 15 TP and 1 FN for 16 **Look right** trials, 12 TP and 1 FN for 13 **Look left** trials, and 20 TN for 20 **Look at the center** trials. This is one small live session and does not establish cross-user or cross-session performance. The evaluator does not measure gaze-coordinate error or page-turn latency.
+By prompt, the run recorded 15 TP and 1 FN for 16 **Look right** trials, 12 TP and 1 FN for 13 **Look left** trials, and 20 TN for 20 **Look at the center** trials. 
 
-The implementation also does not currently report aggregate processing FPS. Therefore, neither real-time throughput nor general gaze accuracy should be inferred from the CSV alone.
+The saved baseline CSV, [baseline_evaluation.csv](./results/baseline_metrics/baseline_evaluation.csv), contains 54 completed trials and reports 87.0% accuracy (47/54): 26 true positives, 0 false positives, 21 true negatives, and 7 false negatives. 
+
+A qualitative performance test, using a musician performing a piece, was conducted. No false positives were detected by the musician, and the page turn function worked smoothly.
 
 ## Main Results
 
-| Metric | Result | Baseline or target | 
-|---|---:|---:|
-| Live confusion-matrix accuracy | 95.9% (47/49 trials) | 90% | 
-| True positives | 27 | N/A |
-| False positives | 0 | N/A |
-| True negatives | 20 | N/A |
-| False negatives | 2 | N/A |
+| Evaluation run | Accuracy | TP | FP | TN | FN | Trials |
+|---|---:|---:|---:|---:|---:|---:|
+| iTracker gaze evaluator | 95.9% | 27 | 0 | 20 | 2 | 49 |
+| Landmark baseline evaluator | 87.0% | 26 | 0 | 21 | 7 | 54 |
 
-The CSV and summary above are from one structured live run, not a complete generalization study.
+The iTracker pipeline passes our goal threshold of 90% accuracy, while the baseline does not.
 
 ## Video Demonstration
 
-**TODO — Replace this placeholder with a public or unlisted video link:** `[Project demonstration video](https://example.com/REPLACE_WITH_VIDEO_URL)`
-
-The repository does not yet include a working public video URL.
+No demonstration video is currently included or linked in the repository.
 
 ## AI Use
 
@@ -202,28 +184,19 @@ AI assistance was used for generating documentation and code, as well as ensurin
 ## Known Implementation Details and Limitations
 
 - The camera is always device `0`.
-- Both programs require the webcam and all model assets to be available locally.
+- The applications require the webcam and the model assets used by that application to be available locally.
 - MediaPipe is run with one detected/tracked face.
 - iTracker outputs are smoothed with EMA and mapped through affine calibration.
-- Turn zones are based on the primary screen's width and the fixed `ZONE_WIDTH` constant derived from a 60-pixel dot radius.
+- Turn zones are based on the primary screen's width and the fixed `ZONE_WIDTH`
 - A turn is disarmed until the gaze leaves the corresponding zone, preventing repeated actions during a held gaze.
 - Left/right dwell filling resets gradually when gaze is elsewhere or face detection fails.
 - PDF navigation is limited to previous and next page; it cannot skip multiple pages with one turn.
-- The repository does not include public webcam or PDF files.
-- `preprocess_crop()` contains a TODO marker in `main.py` concerning the preprocessing implementation.
+- No failure set is included, only example frames where failure occurs
 
 ## Development Documentation
 
 - `docs/STAGE1_PLAN.md` records the original proposed stages, baseline, and validation plan. It is a planning document, not a description of all features currently implemented.
 - `docs/STAGE2_AI_RESPONSE.md` records an AI critique and the team's response during project development.
-
-## Missing or Partial Repository Elements
-
-The following items are missing or incomplete outside this README. They should be added or corrected before the repository is submitted as a fully reproducible project:
-
-- **Public demonstration video:** No public or unlisted video URL is available. Replace the placeholder in **Video Demonstration** with a YouTube or OneDrive link that allows reviewer access.
-- **Performance Test:** Include some sort of performance test; this test likely won't have any sort of metrics associated with it other than pass/fail
-- **Pipeline structure:** The stages are implemented mainly as functions and classes in `main.py` rather than as clearly named modules such as capture, preprocessing, inference, calibration, and turn decision. The README's pipeline description is accurate, but the repository organization does not isolate these stages.
 
 ## License
 

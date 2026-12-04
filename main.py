@@ -27,7 +27,7 @@ GRID_SIZE = 25
 SMOOTHING = 0.85
 
 DOT_RADIUS = 60
-ZONE_WIDTH = int(DOT_RADIUS * 5)
+ZONE_WIDTH = 300
 FILL_SECONDS = 1.75
 TURN_MESSAGE_SECONDS = 3.0
 
@@ -314,137 +314,6 @@ class AffineCalibrator:
         if self.matrix is not None:
             return "Calibrated"
         return "Uncalibrated"
-
-
-def draw_gaze_screen(
-    calibrator,
-    screen_w,
-    screen_h,
-    screen_xy=None,
-    raw_cam=None,
-    ema_cam=None,
-    manual_offset=(0.0, 0.0),
-    arbitrary_count=0,
-    face_margin=0.10,
-    eye_margin=0.60,
-):
-    screen = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
-    if calibrator.active:
-        for idx, (x, y) in enumerate(calibrator.targets):
-            point = (int(round(x)), int(round(y)))
-            color = (0, 255, 255) if idx == calibrator.target_idx else (120, 120, 120)
-            cv.circle(screen, point, 26, color, 3, cv.LINE_AA)
-            cv.circle(screen, point, 5, color, -1, cv.LINE_AA)
-
-        cv.putText(
-            screen,
-            "Look at the highlighted circle and press SPACE",
-            (30, 50),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (255, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-    else:
-        if calibrator.matrix is None:
-            status = "Uncalibrated - approximate gaze; press C to calibrate"
-        else:
-            status = "Calibrated gaze tracking"
-        cv.putText(
-            screen,
-            status,
-            (30, 50),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (255, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-        if screen_xy is not None:
-            point = (int(round(screen_xy[0])), int(round(screen_xy[1])))
-            cv.circle(screen, point, DOT_RADIUS, (0, 255, 0), -1, cv.LINE_AA)
-
-        y = 85
-        if raw_cam is not None:
-            cv.putText(
-                screen,
-                f"Raw cam: x={raw_cam[0]:+.2f} y={raw_cam[1]:+.2f}",
-                (30, y),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (180, 180, 255),
-                2,
-                cv.LINE_AA,
-            )
-        y += 35
-        if ema_cam is not None:
-            cv.putText(
-                screen,
-                f"EMA cam: x={ema_cam[0]:+.2f} y={ema_cam[1]:+.2f}",
-                (30, y),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (180, 255, 180),
-                2,
-                cv.LINE_AA,
-            )
-        y += 35
-        if screen_xy is not None:
-            cv.putText(
-                screen,
-                f"Screen px: x={int(screen_xy[0])} y={int(screen_xy[1])}",
-                (30, y),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (255, 255, 255),
-                2,
-                cv.LINE_AA,
-            )
-        y += 35
-        cv.putText(
-            screen,
-            f"Manual offset: x={int(manual_offset[0])} y={int(manual_offset[1])}",
-            (30, y),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (255, 180, 180),
-            2,
-            cv.LINE_AA,
-        )
-        y += 35
-        cv.putText(
-            screen,
-            f"Click-calibration samples: {arbitrary_count}",
-            (30, y),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (255, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-        cv.putText(
-            screen,
-            "Arrows: nudge | Left click: calibrate | C: 9-point routine",
-            (30, y + 35),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (255, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-
-    cv.putText(
-        screen,
-        f"Face margin: {face_margin:.2f} ([ / ])   Eye margin: {eye_margin:.2f} (, / .)",
-        (30, screen_h - 30),
-        cv.FONT_HERSHEY_SIMPLEX,
-        0.7,
-        (255, 255, 255),
-        2,
-        cv.LINE_AA,
-    )
-    return screen
 
 
 # --- Stage 5: Decide whether to turn a page ---
