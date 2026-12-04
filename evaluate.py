@@ -5,6 +5,8 @@ import argparse
 import csv
 import math
 from pathlib import Path
+import random
+import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -31,13 +33,29 @@ from main import (
     load_mean_image,
 )
 
-ANNOTATION_KEYS = {
-    ";": "TP",
-    "'": "FP",
-    ".": "TN",
-    "/": "FN",
-}
 OUTCOMES = ("TP", "FP", "TN", "FN")
+COMMANDS = ("Look right", "Look left", "Look at the center")
+TRIAL_SECONDS = 5
+TRIAL_COOLDOWN_SECONDS = 2
+
+
+def classify_trial(command, turns):
+    """Classify page turns observed during one prompted trial."""
+    if command == "Look right":
+        if "RIGHT" in turns:
+            return "TP"
+        if "LEFT" in turns:
+            return "FP"
+        return "FN"
+    if command == "Look left":
+        if "LEFT" in turns:
+            return "TP"
+        if "RIGHT" in turns:
+            return "FP"
+        return "FN"
+    if command == "Look at the center":
+        return "FP" if turns else "TN"
+    raise ValueError(f"Unknown evaluation command: {command}")
 
 
 def calculate_accuracy(counts):
@@ -71,6 +89,7 @@ class MetricsCsv:
         self.writer.writerow(
             [
                 "record",
+                "command",
                 "outcome",
                 "true_positives",
                 "false_positives",
@@ -81,11 +100,12 @@ class MetricsCsv:
         )
         self.handle.flush()
 
-    def _write_row(self, record, outcome):
+    def _write_row(self, record, command, outcome):
         accuracy = calculate_accuracy(self.counts)
         self.writer.writerow(
             [
                 record,
+                command,
                 outcome,
                 self.counts["TP"],
                 self.counts["FP"],
@@ -96,18 +116,18 @@ class MetricsCsv:
         )
         self.handle.flush()
 
-    def record(self, outcome):
+    def record(self, command, outcome):
         if outcome not in self.counts:
             raise ValueError(f"Unknown evaluation outcome: {outcome}")
         self.counts[outcome] += 1
         self.record_number += 1
-        self._write_row(self.record_number, outcome)
+        self._write_row(self.record_number, command, outcome)
         return calculate_accuracy(self.counts)
 
     def close(self):
         if self.closed:
             return
-        self._write_row("SUMMARY", "SUMMARY")
+        self._write_row("SUMMARY", "", "SUMMARY")
         self.handle.close()
         self.closed = True
 
@@ -143,9 +163,10 @@ class EvaluationView:
             toolbar, text="Uncalibrated - calibrate to begin"
         )
         self.status_label.pack(side=tk.LEFT, padx=12)
-        ttk.Label(toolbar, text="Keys: ; TP   ' FP   . TN   / FN").pack(
-            side=tk.LEFT, padx=12
+        self.trial_label = ttk.Label(
+            toolbar, text="Open a PDF to begin the structured test"
         )
+        self.trial_label.pack(side=tk.LEFT, padx=12)
         self.metrics_label = ttk.Label(
             toolbar,
             text=self._metrics_text({label: 0 for label in OUTCOMES}, None),
@@ -189,15 +210,17 @@ class EvaluationView:
 
     def previous_page(self):
         if self.pdf_doc is None or self.page_index <= 0:
-            return
+            return False
         self.page_index -= 1
         self.render_pdf_page()
+        return True
 
     def next_page(self):
         if self.pdf_doc is None or self.page_index >= self.pdf_doc.page_count - 1:
-            return
+            return False
         self.page_index += 1
         self.render_pdf_page()
+        return True
 
     def render_pdf_page(self, canvas_size=None):
         if self.pdf_doc is None:
@@ -240,7 +263,19 @@ class EvaluationView:
             text=self._metrics_text(counts, calculate_accuracy(counts))
         )
 
-    def draw(self, screen_xy, turn_detector, screen_w, turn_count, last_turn):
+    def update_trial(self, command, seconds_remaining):
+        self.trial_label.configure(
+            text=f"{command} - {seconds_remaining}s remaining"
+        )
+
+    def update_transition(self, seconds_remaining):
+        self.trial_label.configure(
+            text=f"Next command in {seconds_remaining}s"
+        )
+
+    def draw(
+        self, screen_xy, turn_detector, screen_w, turn_count, last_turn, command=None
+    ):
         canvas_w = self.canvas.winfo_width()
         canvas_h = self.canvas.winfo_height()
         if canvas_w <= 1 or canvas_h <= 1:
@@ -348,6 +383,28 @@ class EvaluationView:
                 width=2,
             )
 
+        if command is not None:
+            center_x = canvas_w // 2
+            center_y = canvas_h // 2
+            self.canvas.create_rectangle(
+                canvas_w // 10,
+                center_y - 60,
+                canvas_w * 9 // 10,
+                center_y + 60,
+                fill="#000000",
+                stipple="gray50",
+                outline="#ff2020",
+                width=3,
+            )
+            self.canvas.create_text(
+                center_x,
+                center_y,
+                text=command,
+                fill="#ff2020",
+                font=("Segoe UI", 48, "bold"),
+                width=canvas_w * 8 // 10,
+            )
+
         if self.calibrator.active:
             canvas_x = self.canvas.winfo_rootx()
             canvas_y = self.canvas.winfo_rooty()
@@ -377,19 +434,19 @@ class EvaluationView:
         elif self.calibrator.matrix is None:
             status = "Uncalibrated - click Calibrate, then follow the targets"
         else:
-            status = "Calibrated - annotate each outcome with its key"
+            status = "Calibrated - follow the trial prompt"
         self.status_label.configure(text=status)
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run live gaze-turn evaluation and log labeled outcomes."
+        description="Run randomized live gaze-turn evaluation trials."
     )
     parser.add_argument(
         "--output-csv",
         type=Path,
-        default=Path("results/gaze_evaluation.csv"),
-        help="CSV file for outcome annotations and cumulative accuracy",
+        default=Path("results/metrics/gaze_evaluation.csv"),
+        help="CSV file for trial commands, outcomes, and cumulative accuracy",
     )
     args = parser.parse_args()
 
@@ -445,6 +502,8 @@ def main():
         right_turn_handled = False
         turn_count = 0
         last_turn = None
+        current_trial = None
+        cooldown_until = None
 
         def handle_key_press(event):
             key = event.keysym.lower()
@@ -460,27 +519,64 @@ def main():
                 else:
                     calibrator.add_sample(current_cam_xy[0])
 
-        def handle_key_release(event):
-            outcome = ANNOTATION_KEYS.get(event.char)
-            if outcome is None:
-                return
-            recorder.record(outcome)
-            view.update_metrics(recorder.counts)
-            view.canvas.focus_set()
-
         root.bind("<KeyPress>", handle_key_press)
-        root.bind("<KeyRelease>", handle_key_release)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
+
+        def start_trial(started_at):
+            return {
+                "command": random.choice(COMMANDS),
+                "started_at": started_at,
+                "turns": set(),
+            }
 
         def process_frame():
             nonlocal ema_cam, frame_count
             nonlocal left_turn_handled, right_turn_handled
-            nonlocal turn_count, last_turn
+            nonlocal turn_count, last_turn, current_trial, cooldown_until
 
             ret, frame = cap.read()
             if not ret:
                 root.after(30, process_frame)
                 return
+
+            now = time.monotonic()
+            if calibrator.matrix is None or view.pdf_doc is None:
+                current_trial = None
+                cooldown_until = None
+                if view.pdf_doc is None:
+                    view.trial_label.configure(
+                        text="Open a PDF to begin the structured test"
+                    )
+                else:
+                    view.trial_label.configure(
+                        text="Calibrate to begin the structured test"
+                    )
+            elif current_trial is None:
+                if cooldown_until is None or now >= cooldown_until:
+                    current_trial = start_trial(now)
+                    cooldown_until = None
+                else:
+                    view.update_transition(
+                        max(1, math.ceil(cooldown_until - now))
+                    )
+            elif now - current_trial["started_at"] >= TRIAL_SECONDS:
+                outcome = classify_trial(
+                    current_trial["command"], current_trial["turns"]
+                )
+                recorder.record(current_trial["command"], outcome)
+                view.update_metrics(recorder.counts)
+                current_trial = None
+                cooldown_until = now + TRIAL_COOLDOWN_SECONDS
+                view.update_transition(TRIAL_COOLDOWN_SECONDS)
+
+            if current_trial is not None:
+                remaining = max(
+                    0,
+                    math.ceil(
+                        TRIAL_SECONDS - (now - current_trial["started_at"])
+                    ),
+                )
+                view.update_trial(current_trial["command"], remaining)
 
             cam_xy, ema_cam = estimate_camera_gaze(
                 frame,
@@ -502,7 +598,8 @@ def main():
             if turn_detector.left_turn and not left_turn_handled:
                 turn_count += 1
                 last_turn = "LEFT"
-                view.previous_page()
+                if view.previous_page() and current_trial is not None:
+                    current_trial["turns"].add("LEFT")
                 left_turn_handled = True
             elif not turn_detector.left_turn:
                 left_turn_handled = False
@@ -510,7 +607,8 @@ def main():
             if turn_detector.right_turn and not right_turn_handled:
                 turn_count += 1
                 last_turn = "RIGHT"
-                view.next_page()
+                if view.next_page() and current_trial is not None:
+                    current_trial["turns"].add("RIGHT")
                 right_turn_handled = True
             elif not turn_detector.right_turn:
                 right_turn_handled = False
@@ -522,6 +620,7 @@ def main():
                 screen_w,
                 turn_count,
                 last_turn,
+                current_trial["command"] if current_trial is not None else None,
             )
             root.after(1, process_frame)
 

@@ -36,7 +36,8 @@ models/
     mean_left_224.mat          Left-eye preprocessing mean
     mean_right_224.mat         Right-eye preprocessing mean
 results/
-  gaze_evaluation.csv           Recorded live outcome labels and summary
+  metrics/
+    gaze_evaluation.csv         Latest structured live trial outcomes and summary
   README.md                     Placeholder; evidence limitations are described below
 docs/
   STAGE1_PLAN.md                Original project plan and proposed validation protocol
@@ -102,10 +103,10 @@ The model weights and preprocessing mean files are already included in `models/`
 A reviewer can start the live evaluator with:
 
 ```powershell
-python evaluate.py --output-csv results/gaze_evaluation.csv
+python evaluate.py --output-csv results/metrics/gaze_evaluation.csv
 ```
 
-> The evaluator requires a usable webcam and is an interactive, manually labeled live session rather than an automated benchmark that finishes within a few minutes.
+> The evaluator requires a usable webcam and PDF. After calibration, it runs randomized five-second trials and records outcomes automatically.
 
 ## Run the Live Evaluator
 
@@ -113,20 +114,21 @@ python evaluate.py --output-csv results/gaze_evaluation.csv
 python evaluate.py
 ```
 
-`evaluate.py` opens a fullscreen test interface without requiring a PDF. Its center panel shows a loaded PDF when one is opened and otherwise acts as a gaze-test area.
+`evaluate.py` opens a fullscreen test interface. Open a multi-page PDF and move to a page away from either end before calibrating; randomized trials begin after calibration completes.
 
 ### Calibration
 
 Select **Calibrate** or press `C`, then follow the highlighted targets. Press `Space` at each target while looking at it. The evaluator uses the same nine-point affine calibration as `main.py`.
 
-### Label Outcomes
+### Structured Trials
 
-The evaluator does not infer whether a turn was intended. The operator manually labels every observed outcome:
+Each five-second trial randomly prompts the viewer to **Look right**, **Look left**, or **Look at the center**. A two-second command-free interval follows each trial before the next prompt; page changes during this interval do not count toward metrics. The evaluator records outcomes based on successful PDF page changes during the prompted interval:
 
-- `;`: true positive — an intended turn occurred;
-- `'`: false positive — an unintended turn occurred;
-- `.`: true negative — an unwanted turn was stopped;
-- `/`: false negative — an intended turn did not occur.
+- The active command appears in large red text at the center of the screen; the remaining time stays in the toolbar.
+- During the two-second interval, the command disappears and the toolbar shows when the next command will appear.
+- **Look right:** right page change = true positive; no page change = false negative; left page change = false positive.
+- **Look left:** left page change = true positive; no page change = false negative; right page change = false positive.
+- **Look at the center:** no page change = true negative; either-direction page change = false positive.
 
 The displayed and logged accuracy is:
 
@@ -134,24 +136,24 @@ The displayed and logged accuracy is:
 (TP + TN) / (TP + FP + TN + FN)
 ```
 
-`results/gaze_evaluation.csv` is overwritten at the start of a run by default. Use another destination with:
+The evaluator creates a new CSV at the requested destination, adding a numeric suffix if that file already exists. Use another destination with:
 
 ```powershell
 python evaluate.py --output-csv "C:\path\to\gaze-evaluation.csv"
 ```
 
-Each label adds a row containing the cumulative counts and accuracy. A final `SUMMARY` row is written when the application closes.
+Each completed trial adds a row containing its command, outcome, cumulative counts, and accuracy. A final `SUMMARY` row is written when the application closes.
 
 ## Current Evaluation Status
 
-The repository contains a live evaluation CSV with manually labeled examples. The file currently reports a final cumulative accuracy of 87.5%:
+The latest structured evaluation CSV, [gaze_evaluation.csv](./results/metrics/gaze_evaluation.csv), contains 49 completed trials and reports 95.9% accuracy (47/49):
 
-- true positives: 13
-- false positives: 1
-- true negatives: 15
-- false negatives: 3
+- true positives: 27
+- false positives: 0
+- true negatives: 20
+- false negatives: 2
 
-This is a small, manually labeled session and does not establish cross-user or cross-session performance. `evaluate.py` does not measure gaze-coordinate error or page-turn latency, and the confusion-matrix labels are subjective live observations.
+By prompt, the run recorded 15 TP and 1 FN for 16 **Look right** trials, 12 TP and 1 FN for 13 **Look left** trials, and 20 TN for 20 **Look at the center** trials. This is one small live session and does not establish cross-user or cross-session performance. The evaluator does not measure gaze-coordinate error or page-turn latency.
 
 The implementation also does not currently report aggregate processing FPS. Therefore, neither real-time throughput nor general gaze accuracy should be inferred from the CSV alone.
 
@@ -159,17 +161,17 @@ The implementation also does not currently report aggregate processing FPS. Ther
 
 | Metric | Result | Baseline or target | Status |
 |---|---:|---:|---|
-| Live confusion-matrix accuracy | 87.5% (28 labeled outcomes) | No verified baseline recorded | Small live session only |
-| True positives | 13 | **TODO — add an evaluation target** | Recorded |
-| False positives | 1 | **TODO — add an evaluation target** | Recorded |
-| True negatives | 15 | **TODO — add an evaluation target** | Recorded |
-| False negatives | 3 | **TODO — add an evaluation target** | Recorded |
+| Live confusion-matrix accuracy | 95.9% (47/49 trials) | No verified baseline recorded | One small live session |
+| True positives | 27 | **TODO — add an evaluation target** | Recorded |
+| False positives | 0 | **TODO — add an evaluation target** | Recorded |
+| True negatives | 20 | **TODO — add an evaluation target** | Recorded |
+| False negatives | 2 | **TODO — add an evaluation target** | Recorded |
 | Gaze-coordinate error | **NOT MEASURED** | **TODO — add metric and baseline** | Missing |
 | Turn latency | **NOT MEASURED** | **TODO — add metric and target** | Missing |
 | Processing FPS | **NOT MEASURED** | **TODO — add real-time target** | Missing |
 | Cross-user reproducibility | **NOT MEASURED** | **TODO — add held-out users/sessions** | Missing |
 
-The CSV and summary above reflect manually labeled observations from one live run. They are not a complete generalization study.
+The CSV and summary above are from one structured live run, not a complete generalization study.
 
 ## Video Demonstration
 
@@ -206,10 +208,10 @@ The repository does not yet include a working public video URL.
 The following items are missing or incomplete outside this README. They should be added or corrected before the repository is submitted as a fully reproducible project:
 
 - **Public demonstration video:** No public or unlisted video URL is available. Replace the placeholder in **Video Demonstration** with a YouTube or OneDrive link that allows reviewer access.
-- **Main results evidence:** `results/gaze_evaluation.csv` contains live labeled outcomes, but the repository has no figures or additional exported metrics. Add result plots, tables, or summaries where appropriate.
+- **Main results evidence:** `results/metrics/gaze_evaluation.csv` contains the latest structured live trial outcomes, but the repository has no figures or additional exported metrics. Add result plots, tables, or summaries where appropriate.
 - **Example failure cases:** `results/failure_cases/` exists but is empty. Add non-sensitive examples for false positives, false negatives, or tracking failures, with short captions explaining the cause and expected behavior.
 - **Download instructions:** No external data download script or data-download section currently exists. If sample data is external, provide direct download instructions, the destination folder, and a checksum or version identifier.
-- **Evaluation reproducibility:** The current CSV represents one manually labeled live session. Add a repeatable protocol, a larger held-out test set, per-session results, gaze-coordinate error, turn latency, and FPS measurements.
+- **Evaluation reproducibility:** The current CSV represents one structured live session. Add a larger held-out test set, per-session results, gaze-coordinate error, turn latency, and FPS measurements.
 - **Pipeline structure:** The stages are implemented mainly as functions and classes in `main.py` rather than as clearly named modules such as capture, preprocessing, inference, calibration, and turn decision. The README's pipeline description is accurate, but the repository organization does not isolate these stages.
 - **Hard-coded working-directory paths:** Model paths use repository-relative `Path(...)` values. These work when launched from the repository root, but are not portable. Resolve assets relative to `__file__` or make them configurable arguments.
 - **Automated tests:** No test suite or automated evaluation script is committed. Add tests that can validate calibration, dwell behavior, CSV logging, or preprocessing without a physical webcam.
