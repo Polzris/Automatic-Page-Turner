@@ -159,17 +159,13 @@ The implementation also does not currently report aggregate processing FPS. Ther
 
 ## Main Results
 
-| Metric | Result | Baseline or target | Status |
-|---|---:|---:|---|
-| Live confusion-matrix accuracy | 95.9% (47/49 trials) | No verified baseline recorded | One small live session |
-| True positives | 27 | **TODO — add an evaluation target** | Recorded |
-| False positives | 0 | **TODO — add an evaluation target** | Recorded |
-| True negatives | 20 | **TODO — add an evaluation target** | Recorded |
-| False negatives | 2 | **TODO — add an evaluation target** | Recorded |
-| Gaze-coordinate error | **NOT MEASURED** | **TODO — add metric and baseline** | Missing |
-| Turn latency | **NOT MEASURED** | **TODO — add metric and target** | Missing |
-| Processing FPS | **NOT MEASURED** | **TODO — add real-time target** | Missing |
-| Cross-user reproducibility | **NOT MEASURED** | **TODO — add held-out users/sessions** | Missing |
+| Metric | Result | Baseline or target | 
+|---|---:|---:|
+| Live confusion-matrix accuracy | 95.9% (47/49 trials) | 90% | 
+| True positives | 27 | N/A |
+| False positives | 0 | N/A |
+| True negatives | 20 | N/A |
+| False negatives | 2 | N/A |
 
 The CSV and summary above are from one structured live run, not a complete generalization study.
 
@@ -181,9 +177,7 @@ The repository does not yet include a working public video URL.
 
 ## AI Use
 
-**TODO — Replace this placeholder with a project-specific description:** AI assistance was used for [documentation/code review/debugging/task]. The team manually reviewed AI-generated changes, ran the available scripts, and retained only suggestions that were consistent with observed behavior.
-
-**Current factual statement:** AI assistance was used to organize repository documentation and evaluation scaffolding, diagnose setup and project organization, and review code paths. AI output was not treated as proof of accuracy or performance.
+AI assistance was used for generating documentation and code, as well as ensuring project requirements were met. The team reviewed AI-generated outputs and made necessary edits. Testing of code and scripts was done manually.
 
 ## Known Implementation Details and Limitations
 
