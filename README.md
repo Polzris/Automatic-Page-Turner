@@ -5,8 +5,9 @@ Automatic Page Turner is a Windows application that uses a webcam to estimate ga
 This repository currently provides:
 
 - a fullscreen PDF viewer in `main.py`;
-- a fullscreen gaze evaluation interface in `evaluate.py`; and
-- the model and mean-image assets required by both programs.
+- a landmark-based baseline PDF viewer and evaluator in `baseline.py`;
+- a fullscreen iTracker gaze evaluation interface in `evaluate.py`; and
+- the model and mean-image assets used by the applications.
 
 ## How It Works
 
@@ -20,10 +21,13 @@ This repository currently provides:
 
 Without calibration, `main.py` uses a fixed approximation from camera coordinates to screen coordinates. In `evaluate.py`, gaze turns are usable only after a calibration matrix has been fitted.
 
+`baseline.py` uses the MediaPipe eye landmarks directly instead of iTracker coordinates. It issues a page-turn command only after a continuous left or right direction for 1.75 seconds; up, down, center, and missing-face detections do not turn pages. Its integrated evaluator uses these discrete turn commands and does not require calibration.
+
 ## Repository Layout
 
 ```text
 main.py                         Fullscreen PDF viewer and gaze-to-page-turn application
+baseline.py                     Landmark-based viewer and integrated baseline evaluator
 evaluate.py                     Fullscreen live evaluator and CSV outcome logger
 requirements.txt                Python package versions used by the project
 models/
@@ -36,6 +40,8 @@ models/
     mean_left_224.mat          Left-eye preprocessing mean
     mean_right_224.mat         Right-eye preprocessing mean
 results/
+  baseline_metrics/
+    baseline_evaluation.csv     Baseline evaluator outcomes and summary
   metrics/
     gaze_evaluation.csv         Latest structured live trial outcomes and summary
   README.md                     Placeholder; evidence limitations are described below
@@ -91,6 +97,20 @@ The viewer opens fullscreen. Use the toolbar to open a PDF and switch pages, or 
 You can also select **Calibrate** in the toolbar and press `Space` at each of nine targets. Calibration replaces the fixed gaze approximation with a least-squares affine mapping fitted from the captured samples.
 
 A PDF file is not committed to this repository. PDFs remain local and are opened through a file dialog or command-line argument.
+
+## Run the Baseline Viewer and Evaluator
+
+```powershell
+python baseline.py
+```
+
+Open a PDF, then select **Evaluate** to start randomized five-second trials with a two-second interval between prompts. Unlike `evaluate.py`, this evaluator uses the baseline's detected left/right turn commands directly and starts without gaze calibration.
+
+- **Look right:** a right turn command is a true positive; a left turn command is a false positive; no turn command is a false negative.
+- **Look left:** a left turn command is a true positive; a right turn command is a false positive; no turn command is a false negative.
+- **Look at the center:** no turn command is a true negative; either turn command is a false positive.
+
+The evaluator records turn commands even when the PDF is already at its first or last page. It writes CSV results to `results/baseline_metrics/baseline_evaluation.csv`, adding a numeric suffix if that file already exists. Press `Q` or `Escape` to close the viewer and write the final `SUMMARY` row.
 
 ## Reproducibility and Data
 
