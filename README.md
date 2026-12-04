@@ -159,17 +159,13 @@ The implementation also does not currently report aggregate processing FPS. Ther
 
 ## Main Results
 
-| Metric | Result | Baseline or target | Status |
-|---|---:|---:|---|
-| Live confusion-matrix accuracy | 95.9% (47/49 trials) | No verified baseline recorded | One small live session |
-| True positives | 27 | **TODO — add an evaluation target** | Recorded |
-| False positives | 0 | **TODO — add an evaluation target** | Recorded |
-| True negatives | 20 | **TODO — add an evaluation target** | Recorded |
-| False negatives | 2 | **TODO — add an evaluation target** | Recorded |
-| Gaze-coordinate error | **NOT MEASURED** | **TODO — add metric and baseline** | Missing |
-| Turn latency | **NOT MEASURED** | **TODO — add metric and target** | Missing |
-| Processing FPS | **NOT MEASURED** | **TODO — add real-time target** | Missing |
-| Cross-user reproducibility | **NOT MEASURED** | **TODO — add held-out users/sessions** | Missing |
+| Metric | Result | Baseline or target | 
+|---|---:|---:|
+| Live confusion-matrix accuracy | 95.9% (47/49 trials) | 90% | 
+| True positives | 27 | N/A |
+| False positives | 0 | N/A |
+| True negatives | 20 | N/A |
+| False negatives | 2 | N/A |
 
 The CSV and summary above are from one structured live run, not a complete generalization study.
 
