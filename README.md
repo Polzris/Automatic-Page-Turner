@@ -177,9 +177,7 @@ The repository does not yet include a working public video URL.
 
 ## AI Use
 
-**TODO — Replace this placeholder with a project-specific description:** AI assistance was used for [documentation/code review/debugging/task]. The team manually reviewed AI-generated changes, ran the available scripts, and retained only suggestions that were consistent with observed behavior.
-
-**Current factual statement:** AI assistance was used to organize repository documentation and evaluation scaffolding, diagnose setup and project organization, and review code paths. AI output was not treated as proof of accuracy or performance.
+AI assistance was used for generating documentation and code, as well as ensuring project requirements were met. The team reviewed AI-generated outputs and made necessary edits. Testing of code and scripts was done manually.
 
 ## Known Implementation Details and Limitations
 
