@@ -27,28 +27,29 @@ The main gaze pipeline in `main.py` and `evaluate.py`:
 ## Repository Layout
 
 ```text
-main.py                         Fullscreen PDF viewer and gaze-to-page-turn application
-baseline.py                     Landmark-based viewer and integrated baseline evaluator
-evaluate.py                     Fullscreen live evaluator and CSV outcome logger
-requirements.txt                Python package versions used by the project
+main.py                             Fullscreen PDF viewer and gaze-to-page-turn application
+baseline.py                         Landmark-based viewer and integrated baseline evaluator
+evaluate.py                         Fullscreen live evaluator and CSV outcome logger
+requirements.txt                    Python package versions used by the project
+RachmaninoffPianoConcerto#3.pdf     Sample PDF
 models/
-  itracker_deploy.prototxt      iTracker Caffe network definition
+  itracker_deploy.prototxt          iTracker Caffe network definition
   snapshots/
-    face_landmarker.task        MediaPipe Face Landmarker model
-    itracker25x_iter...caffemodel  iTracker trained weights
+    face_landmarker.task            MediaPipe Face Landmarker model
+    itracker25x_iter...caffemodel   iTracker trained weights
   mean_images/
-    mean_face_224.mat          Face preprocessing mean
-    mean_left_224.mat          Left-eye preprocessing mean
-    mean_right_224.mat         Right-eye preprocessing mean
+    mean_face_224.mat               Face preprocessing mean
+    mean_left_224.mat               Left-eye preprocessing mean
+    mean_right_224.mat              Right-eye preprocessing mean
 results/
   baseline_metrics/
-    baseline_evaluation.csv     Baseline evaluator outcomes and summary
+    baseline_evaluation.csv         Baseline evaluator outcomes and summary
   metrics/
-    gaze_evaluation.csv         Latest structured live trial outcomes and summary
-  ex_failure_cases/             Example images showing challenging face/eye conditions
+    gaze_evaluation.csv             Latest structured live trial outcomes and summary
+  ex_failure_cases/                 Example images showing challenging face/eye conditions
 docs/
-  STAGE1_PLAN.md                Original project plan and proposed validation protocol
-  STAGE2_AI_RESPONSE.md         AI critique and the team's written response
+  STAGE1_PLAN.md                    Original project plan and proposed validation protocol
+  STAGE2_AI_RESPONSE.md             AI critique and the team's written response
 ```
 
 No training scripts or original training datasets are committed in this repository. The referenced Caffe and MediaPipe model assets are the executable model inputs.
@@ -175,7 +176,7 @@ The iTracker pipeline passes our goal threshold of 90% accuracy, while the basel
 
 ## Video Demonstration
 
-No demonstration video is currently included or linked in the repository.
+Follow this [link](https://drive.google.com/file/d/1tzSA3P9Fde5PsFUKHTPQ2cvhZl2pfQ2A/view?usp=sharing) for a demonstration video. 
 
 ## AI Use
 
