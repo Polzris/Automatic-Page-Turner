@@ -12,7 +12,7 @@ from mediapipe.tasks.python import vision
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-import fitz
+import pymupdf as fitz
 from PIL import Image, ImageTk
 
 MODEL_DEF = Path("models/itracker_deploy.prototxt")
